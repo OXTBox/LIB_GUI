@@ -1350,6 +1350,18 @@ private command guiPopupItems pObj, pItems
    set the text of pObj to tText
 end guiPopupItems
 
+-- a popup menu's text: white in OXT-Beyond, black in LiveCode (owner, 12 Dec 2026; its background is not ours).
+-- Asked just before every popup command, so a built app gets the colour of the engine it runs in.
+private function guiMenuInk
+   local tErr
+   try
+      if the version contains "Beyond" then return "255,255,255"
+   catch tErr
+      -- the Python window has no "the version"
+   end try
+   return "0,0,0"
+end guiMenuInk
+
 -- shows a popup at the mouse (from script, or a right-click). Returns empty, or why not
 command Gui.Popup pName
    local tObj, tErr
@@ -1363,6 +1375,7 @@ command Gui.Popup pName
    put pName & tab & "shown" into sLastPopup
    Gui.MenuOpen tObj
    try
+      set the foregroundColor of tObj to guiMenuInk()
       popup tObj
    catch tErr
       -- no screen (a headless test run): nothing to show it on
