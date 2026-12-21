@@ -138,3 +138,15 @@ files, and have the owner click through them. Then `tools/gui_from_xtjson.py`, t
 For the owner: open the Stage3 window as above, click the tabs, drag the corner, and say whether it looks right.
 And: read one of your own windows out (Message Box, with lib_gui in use):
 `put Gui.FromStack("Status_Browser")` (it only reads; nothing is saved), and say whether the lines look like your window.
+
+## Note from the owner, 20 Dec 2026: who gets a click (from LIB_SCREENS s1-21, overlays)
+
+In the Menu Screen Maker an overlay (a menu file over the game, under the menu) and a game share the picture. The owner:
+"a click should go to a menu if a menu is on the screen. Then the overlay. I think it depends on what's under the mouse
+and/or screen partitions if the overlay is some kind of tool palette, top of the screen menu, or GUI application features.
+Ah we are into LIB_GUI territory, I think."
+
+So a general rule for LIB_GUI, nothing built yet: layers (menu, overlay, game) take clicks in order, decided by what is
+under the mouse and by parts of the screen (a tool palette, a menu bar at the top, an app's own panels). Tube bubble s1-27
+does the Maker's order first (menu, overlay, game); the rule by screen parts belongs here.
+
