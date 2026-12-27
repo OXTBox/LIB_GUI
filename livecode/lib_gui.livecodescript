@@ -48,6 +48,9 @@ script "lib_gui"
 ##   slider    also face=bar (drawn; Gui.SetSlider name, value, now; fires while dragged) and lock=<icon>: while
 ##             that icon is in, the slider stays and the window hears guiLocked name
 ##   panel     also face=none: holds others, but shows nothing itself
+## button, toggle, radio and icon are drawn (graphics) and have no scripts: Gui.Build gives the card one set of mouse
+##   handlers, which call Gui.Mouse. So they never take the keyboard. A card that has mouse handlers of its own is left
+##   alone, and each of these widgets then gets a script.
 ##   \n in a label is a new line. size= align= color= style= are for labels. help=<words> on any drawn kind:
 ##   the window hears guiHelp name, words when the mouse comes to it
 ## Native look (dark theme): menus and choices are dark with light text when closed and switch to
@@ -70,6 +73,7 @@ constant kTabHeight = 24
 constant kOptions = "do tip hint stick in tab value min max key may theme float glyph on end group inset toggles lock face cols row file help size align color style"
 constant kDrawnKinds = "icon table picture progress slider"   -- kinds with parts of their own to draw again
 constant kMenuBarHeight = 28
+constant kPressKinds = "button toggle radio icon"      -- drawn, without a script: the card's handlers call Gui.Mouse
 
 local sProblems   -- what the last read found wrong, one a line; the native face adds its own
 local sStack      -- long id of the window Gui.Get / Set / Show / Enable act on
@@ -80,6 +84,7 @@ local sGlyphs     -- [name] = the lines of an icon's picture, in a box of 100 by
 local sFolder     -- the folder of the last .gui file read: a picture's file= is looked for there
 local sPlainPanel -- the panel being made has no face (face=none)
 local sSliding    -- the drawn slider the mouse is dragging
+local sOwnClicks  -- the card being built has mouse handlers of its own: see guiCardScript
 local sLastPopup  -- the last popup Gui.Popup was asked to show: name & tab & what came of it
 
 ## ---------------------------------------------------------------------------------
@@ -438,6 +443,7 @@ command Gui.Build pLayoutA, pStack, pScript
    put the long id of stack pStack into sStack
    set the defaultStack to pStack
    put the long id of card 1 of stack pStack into tCard
+   guiCardScript tCard
    put 0 into tMenuX
    put guiAbsRects(pLayoutA) into tAbsA
    repeat for each line tName in guiBuildOrder(pLayoutA)
@@ -713,7 +719,7 @@ private function guiNew pType, pName
 end guiNew
 
 private command guiMake pName, pWidgetA
-   local tKind, tObj, tRect, tValue, tScript, tLabel
+   local tKind, tObj, tRect, tValue, tScript, tLabel, tPart
    put pWidgetA["kind"] into tKind
    put pWidgetA["abs"] into tRect
    if tRect is empty then put guiRect(pWidgetA["place"], tKind) into tRect
@@ -734,18 +740,14 @@ private command guiMake pName, pWidgetA
          set the text of tObj to tLabel
          break
       case "button"
-         put guiNew("button", pName) into tObj
-         set the rect of tObj to tRect
+         put guiBase(pName, tRect) into tObj
+         set the lineSize of tObj to 0
          set the label of tObj to tLabel
-         put "on mouseUp" & return & "   Gui.Fire the long id of me" & return & "end mouseUp" into tScript
+         set the showName of tObj to true
          break
       case "toggle"
-         put guiNew("button", pName) into tObj
-         set the style of tObj to "checkbox"
-         set the rect of tObj to tRect
-         set the label of tObj to tLabel
-         set the hilite of tObj to (tValue is true)
-         put "on mouseUp" & return & "   Gui.Fire the long id of me" & return & "end mouseUp" into tScript
+         put guiMakeTick(pName, tRect, tLabel, tKind) into tObj
+         set the uGuiValue of tObj to (tValue is true)
          break
       case "choice"
          put guiNew("button", pName) into tObj
@@ -858,16 +860,10 @@ private command guiMake pName, pWidgetA
          break
       case "icon"
          put guiMakeIcon(pName, tRect, pWidgetA) into tObj
-         put guiIconScript() into tScript
          break
       case "radio"
-         put guiNew("button", pName) into tObj
-         set the style of tObj to "radioButton"
-         set the rect of tObj to tRect
-         set the label of tObj to tLabel
-         set the autoHilite of tObj to false
-         set the hilite of tObj to (tValue is true)
-         put "on mouseUp" & return & "   Gui.RadioPick the long id of me" & return & "end mouseUp" into tScript
+         put guiMakeTick(pName, tRect, tLabel, tKind) into tObj
+         set the uGuiValue of tObj to (tValue is true)
          break
       case "table"
          put guiMakeTable(pName, tRect, pWidgetA) into tObj
@@ -884,7 +880,14 @@ private command guiMake pName, pWidgetA
          put guiMakeProgress(pName, tRect, pWidgetA) into tObj
          break
    end switch
-   if pWidgetA["opt"]["help"] is not empty and tKind is not among the words of "panel tabs popup" then
+   if tKind is among the words of kPressKinds then
+      if sOwnClicks is true then                       -- the card has handlers of its own: this widget then needs a script
+         put guiMouseScript("me") into tScript
+         repeat for each line tPart in the uGuiParts of tObj
+            set the script of tPart to tScript
+         end repeat
+      end if
+   else if pWidgetA["opt"]["help"] is not empty and tKind is not among the words of "panel tabs popup" then
       put return & guiHelpScript() after tScript
    end if
    if tScript is not empty then set the script of tObj to tScript
@@ -1282,7 +1285,6 @@ private function guiValueOf pObj
    switch the uGuiKind of pObj
       case "toggle"
       case "radio"
-         return the hilite of pObj
       case "icon"
       case "progress"
          return the uGuiValue of pObj
@@ -1336,15 +1338,10 @@ command Gui.Set pName, pValue
    lock messages
    switch the uGuiKind of tObj
       case "toggle"
-         set the hilite of tObj to (pValue is true)
+         set the uGuiValue of tObj to (pValue is true)
+         guiRedraw tObj
          break
       case "radio"
-         if pValue is true then
-            guiOnlyOne tObj
-         else
-            set the hilite of tObj to false
-         end if
-         break
       case "icon"
          if pValue is true and the uGuiGroup of tObj is not empty then
             guiOnlyOne tObj
@@ -1442,7 +1439,7 @@ command Gui.Show pName, pFlag
    end if
    set the visible of tObj to (pFlag is not false)
    guiPartsProp tObj, "visible", (pFlag is not false)
-   if the uGuiKind of tObj is "table" and pFlag is not false then guiRedraw tObj
+   if the uGuiKind of tObj is among the words of "table toggle radio" and pFlag is not false then guiRedraw tObj
    if the uGuiKind of tObj is "tabs" then
       guiTabParts tObj, "visible", (pFlag is not false)
       guiTabShow tObj, the uGuiValue of tObj
@@ -1465,9 +1462,8 @@ end Gui.Enable
 ## Popups: right-click menus
 ## ---------------------------------------------------------------------------------
 
--- the built card answers a right-click (once a window has a popup): its mouseDown calls
--- Gui.PopupClick. A card script with its own mouseDown is left alone (and noted): call
--- Gui.PopupClick pButton, the long id of the target in it
+-- the built card answers a right-click: its mouseDown (guiCardScript) calls Gui.PopupClick. A card script with its own
+-- mouseDown is left alone (and noted): call Gui.PopupClick pButton, the long id of the target in it
 private command guiPopupCard pCard, pLayoutA
    local tName, tHas, tScript
    put false into tHas
@@ -1654,6 +1650,7 @@ private command guiTabShow pPage, pItem
       put (tTab is pItem) into tOn
       set the visible of tObj to (tOn and the visible of pPage)
       guiPartsProp tObj, "visible", (tOn and the visible of pPage)
+      if the uGuiKind of tObj is among the words of "toggle radio" then guiRedraw tObj      -- its mark shows only when it is on
    end repeat
    unlock screen
 end guiTabShow
@@ -1797,10 +1794,17 @@ end guiWords
 
 -- draws a widget's parts again: after a change, a resize, being switched on or off
 private command guiRedraw pObj
-   if the uGuiParts of pObj is empty then exit guiRedraw
+   if the uGuiParts of pObj is empty and the uGuiKind of pObj is not "button" then exit guiRedraw
    switch the uGuiKind of pObj
       case "icon"
          guiDrawIcon pObj
+         break
+      case "button"
+         guiDrawButton pObj
+         break
+      case "toggle"
+      case "radio"
+         guiDrawTick pObj
          break
       case "table"
          guiDrawTable pObj
@@ -1816,7 +1820,7 @@ end guiRedraw
 
 private function guiMix pColor, pPart
    set the itemDelimiter to comma
-   return trunc(item 1 of pColor * pPart) & comma & trunc(item 2 of pColor * pPart) & comma & trunc(item 3 of pColor * pPart)
+   return min(255, trunc(item 1 of pColor * pPart)) & comma & min(255, trunc(item 2 of pColor * pPart)) & comma & min(255, trunc(item 3 of pColor * pPart))
 end guiMix
 
 -- ---- icon: a small button with a drawn picture. value= or toggles=true: it stays in or out.
@@ -1831,35 +1835,189 @@ private function guiMakeIcon pName, pRect, pWidgetA
    set the uGuiGlyph of tObj to pWidgetA["opt"]["glyph"]
    set the uGuiToggles of tObj to (pWidgetA["opt"]["toggles"] is true or pWidgetA["opt"]["value"] is not empty or pWidgetA["opt"]["group"] is not empty)
    set the uGuiValue of tObj to (pWidgetA["opt"]["value"] is true)
-   guiOwn tObj, tGlyph, guiIconScript() & return & guiHelpScript()
+   guiOwn tObj, tGlyph, empty
    if sGlyphs[pWidgetA["opt"]["glyph"]] is empty then
       guiProblem pWidgetA["line"], "native: no picture named" && quote & pWidgetA["opt"]["glyph"] & quote && "(" & pName & "): a plain box"
    end if
    return tObj
 end guiMakeIcon
 
-private function guiIconScript
-   return "on mouseDown pButton" & return & "   if pButton is 1 then Gui.IconPress the long id of me, true" & return & "   if pButton is not 1 then pass mouseDown" & return & "end mouseDown" & return \
-         & "on mouseUp pButton" & return & "   if pButton is 1 then Gui.IconClick the long id of me" & return & "end mouseUp" & return \
-         & "on mouseRelease" & return & "   Gui.IconPress the long id of me, false" & return & "end mouseRelease"
-end guiIconScript
+-- ---- the mouse on buttons, toggles, radio buttons and icons. They have no scripts: one set of handlers in the card
+-- calls Gui.Mouse with the target. (The target, not the mouseControl: a click sent by a program counts too.)
+private command guiCardScript pCard
+   local tScript, tWord
+   put false into sOwnClicks
+   put the script of pCard into tScript
+   if tScript contains "Gui.Mouse(" then exit guiCardScript
+   repeat for each word tWord in "mouseDown mouseUp mouseRelease mouseDoubleDown mouseDoubleUp mouseEnter"
+      if tScript contains "on" && tWord then put true into sOwnClicks
+   end repeat
+   if sOwnClicks then
+      guiProblem 0, "native: the card has mouse handlers of its own: its buttons get a script each"
+      exit guiCardScript
+   end if
+   if tScript is not empty then put return after tScript
+   set the script of pCard to tScript & guiMouseScript("the target")
+end guiCardScript
+
+-- a quick second click comes as mouseDoubleDown and mouseDoubleUp: for these widgets it is one more click
+private function guiMouseScript pWho
+   local tOut, tWord
+   put "-- buttons, toggles, radio buttons and icons (lib_gui)" & return into tOut
+   repeat for each word tWord in "mouseDown mouseUp mouseRelease mouseDoubleDown mouseDoubleUp"
+      put "on" && tWord && "pButton" & return & "   if Gui.Mouse(" & quote & tWord & quote & ", the long id of" && pWho & ", pButton) then exit" && tWord & return after tOut
+      if tWord is "mouseDown" and pWho is not "me" then put "   Gui.PopupClick pButton, the long id of the target" & return after tOut
+      put "   pass" && tWord & return & "end" && tWord & return after tOut
+   end repeat
+   return tOut & "on mouseEnter" & return & "   get Gui.Mouse(" & quote & "mouseEnter" & quote & ", the long id of" && pWho & ", 0)" & return & "   pass mouseEnter" & return & "end mouseEnter"
+end guiMouseScript
+
+-- returns whether it was for one of these widgets; the message then stops here
+function Gui.Mouse pMessage, pTarget, pButton
+   local tObj
+   put pTarget into tObj
+   if the uGuiPart of tObj is "drawn" and the uGuiOwner of tObj is not empty then put the uGuiOwner of tObj into tObj
+   if the uGuiKind of tObj is not among the words of kPressKinds or the uGuiKind of tObj is empty then return false
+   if pMessage is "mouseEnter" then
+      if the uGuiHelp of tObj is not empty then Gui.Help tObj
+      return true
+   end if
+   if pButton is not 1 then return false
+   switch pMessage
+      case "mouseDown"
+      case "mouseDoubleDown"
+         Gui.IconPress tObj, true
+         break
+      case "mouseUp"
+      case "mouseDoubleUp"
+         Gui.IconClick tObj
+         break
+      case "mouseRelease"
+         -- let go on another part of the same widget (its words instead of its box) is a click all the same
+         if the uGuiParts of tObj is not empty and the uGuiDown of tObj is true and the mouseLoc is within the rect of tObj then
+            Gui.IconClick tObj
+         else
+            Gui.IconPress tObj, false
+         end if
+         break
+   end switch
+   return true
+end Gui.Mouse
 
 command Gui.IconPress pObj, pDown
+   if the enabled of pObj is false then put false into pDown
    set the uGuiDown of pObj to (pDown is true)
    guiRedraw pObj
 end Gui.IconPress
 
+-- a click on a button, toggle, radio button or icon
 command Gui.IconClick pObj
    set the uGuiDown of pObj to false
-   if the enabled of pObj is false then exit Gui.IconClick
-   if the uGuiGroup of pObj is not empty then
+   if the enabled of pObj is false then
+      guiRedraw pObj
+      exit Gui.IconClick
+   end if
+   if the uGuiKind of pObj is "radio" or the uGuiGroup of pObj is not empty then
       guiOnlyOne pObj
-   else if the uGuiToggles of pObj is true then
+   else if the uGuiKind of pObj is "toggle" or the uGuiToggles of pObj is true then
       set the uGuiValue of pObj to not (the uGuiValue of pObj)
    end if
    guiRedraw pObj
    Gui.Fire pObj
 end Gui.IconClick
+
+-- ---- button: a filled box with its words, a little lighter than a panel, darker while it is pressed
+private command guiDrawButton pObj
+   local tFace
+   put Theme.Get("panel") into tFace
+   set the itemDelimiter to comma
+   if item 1 of tFace + item 2 of tFace + item 3 of tFace < 384 then
+      put guiMix(tFace, 1.6) into tFace
+   else
+      put guiMix(tFace, 0.88) into tFace                -- a light theme
+   end if
+   if the uGuiDown of pObj is true then put Theme.Get("bg") into tFace
+   set the backgroundColor of pObj to tFace
+   if the enabled of pObj is false then
+      set the foregroundColor of pObj to guiMix(Theme.Get("text"), 0.45)
+   else
+      set the foregroundColor of pObj to Theme.Get("text")
+   end if
+end guiDrawButton
+
+-- ---- toggle and radio: a small box or circle, a mark in it, and the words beside it. The widget itself shows nothing
+private function guiMakeTick pName, pRect, pLabel, pKind
+   local tObj, tWords, tBox, tMark
+   put guiBase(pName, pRect) into tObj
+   set the filled of tObj to false
+   set the lineSize of tObj to 0
+   set the label of tObj to pLabel
+   set the showName of tObj to false
+   put guiAddPart("field", pName, "_words") into tWords
+   set the lockText of tWords to true
+   set the traversalOn of tWords to false
+   set the dontWrap of tWords to true
+   set the opaque of tWords to false
+   set the showBorder of tWords to false
+   put guiAddPart("graphic", pName, "_box") into tBox
+   set the lineSize of tBox to 1
+   put guiAddPart("graphic", pName, "_mark") into tMark
+   if pKind is "radio" then
+      set the style of tBox to "oval"
+      set the style of tMark to "oval"
+   else
+      set the style of tMark to "polygon"
+      set the filled of tMark to false
+      set the lineSize of tMark to 2
+   end if
+   guiOwn tObj, tWords & return & tBox & return & tMark, empty
+   return tObj
+end guiMakeTick
+
+private command guiDrawTick pObj
+   local tWords, tBox, tMark, tInk, tL, tT, tR, tB, tSize
+   put line 1 of the uGuiParts of pObj into tWords
+   put line 2 of the uGuiParts of pObj into tBox
+   put line 3 of the uGuiParts of pObj into tMark
+   put Theme.Get("text") into tInk
+   if the enabled of pObj is false then put guiMix(tInk, 0.45) into tInk
+   put the left of pObj into tL
+   put the top of pObj into tT
+   put the right of pObj into tR
+   put the bottom of pObj into tB
+   put the textSize of pObj into tSize
+   if tSize is a number and tSize > 0 then
+      set the textSize of tWords to tSize
+   else
+      put the effective textSize of tWords into tSize
+   end if
+   if the textStyle of pObj is not empty then set the textStyle of tWords to the textStyle of pObj
+   set the rect of tWords to tL, tT, tR, tB
+   set the margins of tWords to 20, max(0, trunc((tB - tT - tSize * 1.35) / 2)) + 4, 0, 4        -- as guiWords does for a small label
+   set the foregroundColor of tWords to tInk
+   if the text of tWords is not the label of pObj then set the text of tWords to the label of pObj
+   put tT + trunc((tB - tT - 13) / 2) into tT
+   add 2 to tL
+   set the rect of tBox to tL, tT, tL + 13, tT + 13
+   set the foregroundColor of tBox to tInk
+   if the uGuiDown of pObj is true then
+      set the backgroundColor of tBox to Theme.Get("border")
+   else
+      set the backgroundColor of tBox to Theme.Get("bg")
+   end if
+   set the foregroundColor of tMark to Theme.Get("accent")
+   set the backgroundColor of tMark to Theme.Get("accent")
+   if the enabled of pObj is false then
+      set the foregroundColor of tMark to tInk
+      set the backgroundColor of tMark to tInk
+   end if
+   if the uGuiKind of pObj is "radio" then
+      set the rect of tMark to tL + 4, tT + 4, tL + 9, tT + 9
+   else
+      set the points of tMark to (tL + 3) & comma & (tT + 6) & return & (tL + 5) & comma & (tT + 9) & return & (tL + 10) & comma & (tT + 3)
+   end if
+   set the visible of tMark to (the uGuiValue of pObj is true and the visible of pObj)
+end guiDrawTick
 
 private command guiDrawIcon pObj
    local tGlyph, tIn, tL, tT, tW, tH, tLine, tOut, tInk
@@ -1900,19 +2058,12 @@ private command guiOnlyOne pObj
    repeat with n = 1 to the number of controls of tCard
       put the long id of control n of tCard into tObj
       if the uGuiKind of tObj & "/" & the uGuiGroup of tObj is not tKey then next repeat
-      if the uGuiKind of tObj is "radio" then
-         set the hilite of tObj to (tObj is pObj)
-      else if (the uGuiValue of tObj is true) is not (tObj is pObj) then
+      if (the uGuiValue of tObj is true) is not (tObj is pObj) then
          set the uGuiValue of tObj to (tObj is pObj)
          guiRedraw tObj
       end if
    end repeat
 end guiOnlyOne
-
-command Gui.RadioPick pObj
-   guiOnlyOne pObj
-   Gui.Fire pObj
-end Gui.RadioPick
 
 -- ---- picture: an image file. file= is a full path, or one beside the .gui file
 private command guiPictureFile pObj, pFile
@@ -2628,7 +2779,7 @@ private function guiReadBuilt pObj
       case "toggle"
       case "radio"
          put guiReadClean(the label of pObj) into tW["label"]
-         if tKind is not "button" and the hilite of pObj then put "true" into tValue
+         if tKind is not "button" and the uGuiValue of pObj is true then put "true" into tValue
          break
       case "icon"
          if the uGuiToggles of pObj is true then put the uGuiValue of pObj into tValue
