@@ -1230,6 +1230,8 @@ command Gui.Fire pObj, pValue
    put the uGuiName of pObj into tName
    put the uGuiKind of pObj into tKind
    put the uGuiDo of pObj into tDo
+   -- a clicked button keeps the keyboard, and then Space presses it again with every key repeat (OXT-Beyond, 27 Dec 2026)
+   if tKind is among the words of "button toggle radio choice menu slider" then focus on nothing
    if tKind is not among the words of "menu choice view popup" then put guiValueOf(pObj) into pValue
    if tKind is "slider" and the uGuiFace of pObj is not "bar" then
       if guiIsLocked(pObj) then
