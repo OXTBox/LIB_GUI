@@ -50,7 +50,7 @@ script "lib_gui"
 ##   panel     also face=none: holds others, but shows nothing itself
 ##   \n in a label is a new line. size= align= color= style= are for labels. help=<words> on any drawn kind:
 ##   the window hears guiHelp name, words when the mouse comes to it
-## menu and choice are drawn (27 Dec 2026): graphics, which Tab never comes to. Pressing one makes the window's
+## menu and choice are drawn (27 Dec 2026): graphics, which Tab never comes to. A click (mouseUp) makes the window's
 ##   one popup button (Gui.MenuFill) and shows it. What is picked goes to the first of these handlers that the
 ##   card or the stack has:  menuPick.<widget> item   menuPick.<stack> widget, item   guiDo widget, item
 ## Native look (dark theme): menus and choices are light on the panel's colour; a list's selected line is light
@@ -72,7 +72,7 @@ constant kTabHeight = 24
 constant kOptions = "do tip hint stick in tab value min max key may theme float glyph on end group inset toggles lock face cols row file help size align color style"
 constant kDrawnKinds = "icon table picture progress slider menu choice"   -- kinds with parts of their own to draw again
 constant kMenuBarHeight = 28
-constant kMenuPop = "guiMenuPop"   -- the one popup button of a window, made when a menu or choice is pressed
+constant kMenuPop = "guiMenuPop"   -- the one popup button of a window, made when a menu or choice is clicked
 
 local sProblems   -- what the last read found wrong, one a line; the native face adds its own
 local sStack      -- long id of the window Gui.Get / Set / Show / Enable act on
@@ -1130,7 +1130,7 @@ private command guiFitLabel pObj
    end repeat
 end guiFitLabel
 
--- a choice: a drawn box with the picked item and an arrow; its list is made when it is pressed
+-- a choice: a drawn box with the picked item and an arrow; its list is made when it is clicked
 private function guiMakeChoice pName, pRect, pLabel, pValue
    local tObj, tArrow
    put guiBase(pName, pRect) into tObj
@@ -1169,9 +1169,10 @@ private function guiHiliteText
    return "255,255,255"
 end guiHiliteText
 
--- a menu title or a choice: no mouseUp here, or the list would close on the release that follows
+-- a menu title or a choice opens on mouseUp: a list opened on mouseDown closes again on the release (tried in OXT-Beyond, 27 Dec 2026)
 private function guiMenuScript
-   return "on mouseDown pButton" & return & "   if pButton is 1 then Gui.MenuDown the long id of me" & return & "   if pButton is not 1 then pass mouseDown" & return & "end mouseDown"
+   return "on mouseDown pButton" & return & "   if pButton is not 1 then pass mouseDown" & return & "end mouseDown" & return \
+         & "on mouseUp pButton" & return & "   if pButton is 1 then Gui.MenuShow the long id of me" & return & "end mouseUp"
 end guiMenuScript
 
 -- Makes the one popup button of the window for the menu or choice pName, with its items; does not show it.
@@ -1224,21 +1225,21 @@ function Gui.MenuFill pName
    return tBtn
 end Gui.MenuFill
 
--- a menu title or a choice was pressed: its list opens right under it
-command Gui.MenuDown pObj
+-- a menu title or a choice was clicked: its list opens right under it
+command Gui.MenuShow pObj
    local tBtn, tErr
-   if the enabled of pObj is false then exit Gui.MenuDown
+   if the enabled of pObj is false then exit Gui.MenuShow
    focus on nothing                                                    -- a name that was being typed is done
    put guiStackOf(pObj) into sStack
    put Gui.MenuFill(the uGuiName of pObj) into tBtn
-   if tBtn is empty then exit Gui.MenuDown
+   if tBtn is empty then exit Gui.MenuShow
    put the uGuiName of pObj & tab & "shown" into sLastPopup
    try
       popup tBtn at (the left of pObj & comma & the bottom of pObj)
    catch tErr
       put the uGuiName of pObj & tab & "not shown:" && item 1 of line 1 of tErr into sLastPopup
    end try
-end Gui.MenuDown
+end Gui.MenuShow
 
 -- the item that was picked, as it stands in the layout; a choice shows it from now on
 function Gui.MenuTake pObj, pPick
