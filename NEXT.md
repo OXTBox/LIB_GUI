@@ -29,6 +29,12 @@ Stages 1 and 2 of PLAN.md section 7, the first working slice, in `livecode/lib_g
 | `tabs` | drawn tabs (LIB_THEME's tab rule: never the native tab control) on a page. A widget with `tab=<tabs>:<item>` shows only while that tab is picked | the picked tab; Set picks one (no message) | once a click on a tab |
 | `view` | a placeholder: a dark box with its label in the middle. It is where an app will draw (the 3D picture, a map); nothing is drawn in it yet | Get gives its rect now (it moves with `stick=`); Set changes its words | a click, with the point inside it (`x,y`) |
 
+### Five more kinds (27 Dec 2026, for LIB_GENERICA)
+
+`icon radio table picture progress`, and a slider with `face=bar` and `lock=<icon>`: what they do is in the header of
+`livecode/lib_gui.livecodescript`, one of each is in `gui/more_kinds.gui`. `tests/test_more_kinds.py` clicks them in a hidden
+window of xtalk_py (43 checks). Not run in OXT or LiveCode yet, and `OXT-BEYOND/tests/t41_lib_gui.txt` was not run again after the change.
+
 ### The popup kind (18 Nov): right-click menus
 
 ```

@@ -35,6 +35,21 @@ script "lib_gui"
 ##           end=true adds LIB_MENU's ending (Leave comment..., Explore here..., Minimize) when
 ##           LIB_MENU is in use; picking one of those goes to Menu.EndPick, never to guiDo.
 ##           The built card gets a mouseDown handler that calls Gui.PopupClick.
+## Kinds added for LIB_GENERICA (27 Dec 2026; example: gui/more_kinds.gui, test: tests/test_more_kinds.py):
+##   icon      a small button with a drawn picture: glyph=<name> (Gui.Glyph, Gui.LoadGlyphs). value=true or
+##             toggles=true: stays in or out. group=<name>: one of the group is in. inset=x,y,w,h: the part of
+##             the place that is drawn and takes clicks. Gui.Dim name, flag greys it, but it still answers
+##   radio     one of a group=<name>. guiDo name, true
+##   table     rows with cols=name:width[:right],...; width * takes what is left; row=<height>. A column named
+##             dot shows an r,g,b colour, one named bar a damage bar (0 to 100). Gui.SetTable name, rows, colours,
+##             styles. A click fires guiDo name, row; a double click sends guiOpen name, row
+##   picture   an image: file=<path, or beside the .gui file>
+##   progress  how much is done, min= to max=; Gui.Set moves it
+##   slider    also face=bar (drawn; Gui.SetSlider name, value, now; fires while dragged) and lock=<icon>: while
+##             that icon is in, the slider stays and the window hears guiLocked name
+##   panel     also face=none: holds others, but shows nothing itself
+##   \n in a label is a new line. size= align= color= style= are for labels. help=<words> on any drawn kind:
+##   the window hears guiHelp name, words when the mouse comes to it
 ## Native look (dark theme): menus and choices are dark with light text when closed and switch to
 ## dark text while their list is open (LIB_THEME's menu rule); a list's selected line is light
 ## text on the hilite colour; a field's hint= shows dimmed while it is empty (Gui.Get gives empty).
@@ -49,10 +64,11 @@ script "lib_gui"
 ## sketched) so a widget may be called "order" or "gui".
 ######################################################################################
 
-constant kKinds = "window panel label button toggle choice list field text slider tabs menu view line popup"
-constant kNativeKinds = "window panel label button toggle choice list field text slider tabs menu view line popup"
+constant kKinds = "window panel label button toggle choice list field text slider tabs menu view line popup icon radio table picture progress"
+constant kNativeKinds = "window panel label button toggle choice list field text slider tabs menu view line popup icon radio table picture progress"
 constant kTabHeight = 24
-constant kOptions = "do tip hint stick in tab value min max key may theme float glyph on end"
+constant kOptions = "do tip hint stick in tab value min max key may theme float glyph on end group inset toggles lock face cols row file help size align color style"
+constant kDrawnKinds = "icon table picture progress slider"   -- kinds with parts of their own to draw again
 constant kMenuBarHeight = 28
 
 local sProblems   -- what the last read found wrong, one a line; the native face adds its own
@@ -60,6 +76,10 @@ local sStack      -- long id of the window Gui.Get / Set / Show / Enable act on
 local sFace       -- the face in use: "native" (the only one in this file)
 local sLastFired  -- the last use a face reported: name & tab & value & tab & message
 local sInGroup    -- while building: the short id of the panel (group) new controls go in
+local sGlyphs     -- [name] = the lines of an icon's picture, in a box of 100 by 100 (Gui.Glyph)
+local sFolder     -- the folder of the last .gui file read: a picture's file= is looked for there
+local sPlainPanel -- the panel being made has no face (face=none)
+local sSliding    -- the drawn slider the mouse is dragging
 local sLastPopup  -- the last popup Gui.Popup was asked to show: name & tab & what came of it
 
 ## ---------------------------------------------------------------------------------
@@ -73,6 +93,8 @@ function Gui.Load pFile
       return tLayoutA
    end if
    put textDecode(url ("binfile:" & pFile), "UTF-8") into tText
+   set the itemDelimiter to "/"
+   put item 1 to -2 of pFile into sFolder
    return Gui.Parse(tText)
 end Gui.Load
 
@@ -157,6 +179,14 @@ function Gui.Parse pText
       put guiTabCheck(tIn, tLayoutA) into tWhy
       if tWhy is not empty then
          guiProblem tLayoutA["widget"][tName]["line"], quote & tName & quote && "is tab=" & tIn & ":" && tWhy & ": always shown"
+      end if
+   end repeat
+   -- lock= (a slider's padlock) must name an icon or a toggle of this file
+   repeat for each line tName in tLayoutA["order"]
+      put tLayoutA["widget"][tName]["opt"]["lock"] into tIn
+      if tIn is empty then next repeat
+      if tLayoutA["widget"][tIn]["kind"] is not among the words of "icon toggle" then
+         guiProblem tLayoutA["widget"][tName]["line"], quote & tName & quote && "has lock=" & tIn & ", which is not an icon or toggle of this file: it never locks"
       end if
    end repeat
    -- on= (a popup's widget) must name a widget of this file
@@ -521,6 +551,7 @@ private command guiKeepRects pCard
    repeat with n = 1 to the number of controls of pCard
       put the long id of control n of pCard into tObj
       if the uGuiKind of tObj is empty and the uGuiPart of tObj is empty then next repeat
+      if the uGuiPart of tObj is "drawn" then next repeat      -- follows its widget (guiRedraw)
       if the uGuiRect of tObj is not empty then next repeat
       if the uGuiKind of tObj is "line" then
          set the uGuiRect of tObj to guiPointsRect(the points of tObj)
@@ -663,6 +694,13 @@ private function guiNew pType, pName
             create scrollbar pName in group id tGid
          end if
          break
+      case "image"
+         if tGid is empty then
+            create image pName
+         else
+            create image pName in group id tGid
+         end if
+         break
       case "group"
          if tGid is empty then
             create group pName
@@ -679,6 +717,7 @@ private command guiMake pName, pWidgetA
    put pWidgetA["kind"] into tKind
    put pWidgetA["abs"] into tRect
    if tRect is empty then put guiRect(pWidgetA["place"], tKind) into tRect
+   put guiInset(tRect, pWidgetA["opt"]["inset"]) into tRect
    put pWidgetA["opt"]["value"] into tValue
    put pWidgetA["label"] into tLabel
    reset the templateButton
@@ -691,6 +730,7 @@ private command guiMake pName, pWidgetA
          set the lockText of tObj to true
          set the traversalOn of tObj to false
          set the dontWrap of tObj to true
+         replace "\n" with return in tLabel
          set the text of tObj to tLabel
          break
       case "button"
@@ -769,9 +809,15 @@ private command guiMake pName, pWidgetA
          set the uThemeSkip of tObj to true
          break
       case "panel"
+         put (pWidgetA["opt"]["face"] is "none") into sPlainPanel
          put guiMakePanel(pName, tRect, tLabel) into tObj
          break
       case "slider"
+         if pWidgetA["opt"]["face"] is "bar" then
+            put guiMakeBar(pName, tRect, pWidgetA) into tObj
+            put guiBarScript() into tScript
+            break
+         end if
          put guiNew("scrollbar", pName) into tObj
          guiSliderStart tObj, tRect, pWidgetA
          put "on mouseUp" & return & "   Gui.Fire the long id of me" & return & "end mouseUp" & return \
@@ -810,9 +856,41 @@ private command guiMake pName, pWidgetA
          end if
          put "on menuPick pItem" & return & "   Gui.PopupPick the long id of me, pItem" & return & "end menuPick" into tScript
          break
+      case "icon"
+         put guiMakeIcon(pName, tRect, pWidgetA) into tObj
+         put guiIconScript() into tScript
+         break
+      case "radio"
+         put guiNew("button", pName) into tObj
+         set the style of tObj to "radioButton"
+         set the rect of tObj to tRect
+         set the label of tObj to tLabel
+         set the autoHilite of tObj to false
+         set the hilite of tObj to (tValue is true)
+         put "on mouseUp" & return & "   Gui.RadioPick the long id of me" & return & "end mouseUp" into tScript
+         break
+      case "table"
+         put guiMakeTable(pName, tRect, pWidgetA) into tObj
+         put guiTableScript() into tScript
+         break
+      case "picture"
+         put guiNew("image", pName) into tObj
+         set the lockLoc of tObj to true
+         set the rect of tObj to tRect
+         guiPictureFile tObj, pWidgetA["opt"]["file"]
+         put "on mouseUp" & return & "   Gui.Fire the long id of me" & return & "end mouseUp" into tScript
+         break
+      case "progress"
+         put guiMakeProgress(pName, tRect, pWidgetA) into tObj
+         break
    end switch
+   if pWidgetA["opt"]["help"] is not empty and tKind is not among the words of "panel tabs popup" then
+      put return & guiHelpScript() after tScript
+   end if
    if tScript is not empty then set the script of tObj to tScript
    guiTag tObj, tKind, pName, pWidgetA
+   guiWords tObj, tKind, pWidgetA
+   guiRedraw tObj
    if pWidgetA["opt"]["in"] is not empty and sInGroup is not empty then
       set the uGuiAnchor of tObj to pWidgetA["opt"]["in"]
    end if
@@ -835,6 +913,11 @@ private function guiMakePanel pName, pRect, pLabel
    set the lineSize of tObj to 1
    set the backgroundColor of tObj to Theme.Get("panel")
    set the foregroundColor of tObj to Theme.Get("border")
+   if sPlainPanel is true then
+      set the filled of tObj to false
+      set the opaque of tObj to false
+      set the lineSize of tObj to 0
+   end if
    guiPart tObj, "face", pName, "left,top,right,bottom"
    if pLabel is not empty then
       set the itemDelimiter to comma
@@ -895,6 +978,12 @@ private command guiSliderSet pObj, pValue
    put the uGuiMin of pObj into tMin
    put the uGuiMax of pObj into tMax
    put max(tMin, min(tMax, pValue)) into pValue
+   if the uGuiWhole of pObj is true then put round(pValue) into pValue
+   set the uGuiValue of pObj to pValue
+   if the uGuiFace of pObj is "bar" then
+      guiRedraw pObj
+      exit guiSliderSet
+   end if
    if the uGuiWhole of pObj is true then
       set the thumbPosition of pObj to round(pValue)
    else if tMax > tMin then
@@ -906,6 +995,7 @@ end guiSliderSet
 
 private function guiSliderGet pObj
    local tMin, tMax
+   if the uGuiFace of pObj is "bar" then return the uGuiValue of pObj
    if the uGuiWhole of pObj is true then return round(the thumbPosition of pObj)
    put the uGuiMin of pObj into tMin
    put the uGuiMax of pObj into tMax
@@ -963,6 +1053,13 @@ private command guiTag pObj, pKind, pName, pWidgetA
    set the uGuiSent of pObj to empty
    set the uGuiStick of pObj to pWidgetA["opt"]["stick"]
    set the uGuiTab of pObj to pWidgetA["opt"]["tab"]
+   set the uGuiGroup of pObj to pWidgetA["opt"]["group"]
+   set the uGuiLock of pObj to pWidgetA["opt"]["lock"]
+   set the uGuiHelp of pObj to pWidgetA["opt"]["help"]
+   if pWidgetA["opt"]["inset"] is not empty then
+      set the itemDelimiter to comma
+      set the uGuiPlace of pObj to item 3 to 4 of pWidgetA["place"]
+   end if
    set the uGuiOptions of pObj to guiOptsLine(pWidgetA)
    if pWidgetA["opt"]["tip"] is not empty then
       set the tooltip of pObj to pWidgetA["opt"]["tip"]
@@ -997,6 +1094,9 @@ private command guiAfterTheme pCard
       if tKind is "label" then
          set the opaque of tObj to false
          set the showBorder of tObj to false
+         if the uGuiColor of tObj is not empty then
+            set the foregroundColor of tObj to the uGuiColor of tObj
+         end if
       else if tKind is among the words of "list field text" then
          set the opaque of tObj to true
          set the uGuiFaceText of tObj to Theme.Get("text")
@@ -1130,7 +1230,16 @@ command Gui.Fire pObj, pValue
    put the uGuiName of pObj into tName
    put the uGuiKind of pObj into tKind
    put the uGuiDo of pObj into tDo
+   -- a clicked button keeps the keyboard, and then Space presses it again with every key repeat (OXT-Beyond, 27 Dec 2026)
+   if tKind is among the words of "button toggle radio choice menu slider" then focus on nothing
    if tKind is not among the words of "menu choice view popup" then put guiValueOf(pObj) into pValue
+   if tKind is "slider" and the uGuiFace of pObj is not "bar" then
+      if guiIsLocked(pObj) then
+         guiSliderSet pObj, the uGuiValue of pObj              -- the padlock is on: back to where it was
+         exit Gui.Fire
+      end if
+      set the uGuiValue of pObj to pValue
+   end if
    if tKind is among the words of "field text" then
       if ("s" & the uGuiSent of pObj) is ("s" & pValue) then exit Gui.Fire
       set the uGuiSent of pObj to pValue
@@ -1172,7 +1281,15 @@ private function guiValueOf pObj
    local tLines
    switch the uGuiKind of pObj
       case "toggle"
+      case "radio"
          return the hilite of pObj
+      case "icon"
+      case "progress"
+         return the uGuiValue of pObj
+      case "picture"
+         return the uGuiFile of pObj
+      case "table"
+         return the uGuiPick of pObj
       case "choice"
          return the label of pObj
       case "list"
@@ -1220,6 +1337,37 @@ command Gui.Set pName, pValue
    switch the uGuiKind of tObj
       case "toggle"
          set the hilite of tObj to (pValue is true)
+         break
+      case "radio"
+         if pValue is true then
+            guiOnlyOne tObj
+         else
+            set the hilite of tObj to false
+         end if
+         break
+      case "icon"
+         if pValue is true and the uGuiGroup of tObj is not empty then
+            guiOnlyOne tObj
+         else
+            set the uGuiValue of tObj to (pValue is true)
+            guiRedraw tObj
+         end if
+         break
+      case "progress"
+         if pValue is a number then
+            set the uGuiValue of tObj to pValue
+            guiRedraw tObj
+         end if
+         break
+      case "picture"
+         guiPictureFile tObj, pValue
+         break
+      case "table"
+         if pValue is an integer then
+            guiTablePick tObj, pValue
+         else
+            Gui.SetTable pName, pValue
+         end if
          break
       case "choice"
          put the text of tObj into tItems
@@ -1293,6 +1441,8 @@ command Gui.Show pName, pFlag
       return empty
    end if
    set the visible of tObj to (pFlag is not false)
+   guiPartsProp tObj, "visible", (pFlag is not false)
+   if the uGuiKind of tObj is "table" and pFlag is not false then guiRedraw tObj
    if the uGuiKind of tObj is "tabs" then
       guiTabParts tObj, "visible", (pFlag is not false)
       guiTabShow tObj, the uGuiValue of tObj
@@ -1304,6 +1454,8 @@ command Gui.Enable pName, pFlag
    put guiControl(pName) into tObj
    if tObj is empty then return "no widget" && quote & pName & quote
    set the enabled of tObj to (pFlag is not false)
+   guiPartsProp tObj, "enabled", (pFlag is not false)
+   guiRedraw tObj
    if the uGuiKind of tObj is "tabs" then
       guiTabParts tObj, "enabled", (pFlag is not false)
    end if
@@ -1501,6 +1653,7 @@ private command guiTabShow pPage, pItem
       put char offset(":", tTab) + 1 to -1 of tTab into tTab
       put (tTab is pItem) into tOn
       set the visible of tObj to (tOn and the visible of pPage)
+      guiPartsProp tObj, "visible", (tOn and the visible of pPage)
    end repeat
    unlock screen
 end guiTabShow
@@ -1529,6 +1682,593 @@ command Gui.ViewClick pObj
    put (item 2 of tClick) - (the top of pObj) into tY
    Gui.Fire pObj, tX & comma & tY
 end Gui.ViewClick
+
+## ---------------------------------------------------------------------------------
+## Drawn widgets: icon, radio, table, picture, progress, and the slider with face=bar.
+## A drawn widget is one control that carries the name, plus parts (graphics and fields) that
+## guiRedraw puts in place after every change. The parts send their clicks to the widget.
+## ---------------------------------------------------------------------------------
+
+-- a picture for icons: lines in a box of 100 by 100, an empty line between strokes
+command Gui.Glyph pName, pPoints
+   put pPoints into sGlyphs[pName]
+end Gui.Glyph
+
+-- many at once from a text file: name, a tab, then points "x,y x,y" with " / " between strokes
+command Gui.LoadGlyphs pFile
+   local tLine, tPoints
+   if there is not a file pFile then return "no such file:" && pFile
+   repeat for each line tLine in textDecode(url ("binfile:" & pFile), "UTF-8")
+      if tLine is empty or char 1 of tLine is "#" then next repeat
+      set the itemDelimiter to tab
+      put item 2 of tLine into tPoints
+      replace " / " with return & return in tPoints
+      replace space with return in tPoints
+      Gui.Glyph item 1 of tLine, tPoints
+   end repeat
+   return empty
+end Gui.LoadGlyphs
+
+-- the part of a place (pInset: x,y,w,h inside it) that is drawn and takes clicks
+private function guiInset pRect, pInset
+   local tL, tT
+   if pInset is empty then return pRect
+   set the itemDelimiter to comma
+   put item 1 of pRect + item 1 of pInset into tL
+   put item 2 of pRect + item 2 of pInset into tT
+   return tL & comma & tT & comma & (tL + item 3 of pInset) & comma & (tT + item 4 of pInset)
+end guiInset
+
+-- a graphic or field that belongs to pOwner; its clicks go there
+private function guiAddPart pType, pName, pSuffix
+   local tObj
+   if there is a control (pName & pSuffix) of card 1 of the defaultStack then delete control (pName & pSuffix) of card 1 of the defaultStack
+   put guiNew(pType, pName & pSuffix) into tObj
+   if pType is "graphic" then
+      set the style of tObj to "rectangle"
+      set the filled of tObj to true
+      set the lineSize of tObj to 0
+   end if
+   guiPart tObj, "drawn", pName, empty
+   return tObj
+end guiAddPart
+
+private command guiOwn pObj, pParts, pScript
+   local tPart
+   set the uGuiParts of pObj to pParts
+   repeat for each line tPart in pParts
+      set the uGuiOwner of tPart to pObj
+      set the script of tPart to replaceText(pScript, "the long id of me", "the uGuiOwner of me")
+   end repeat
+end guiOwn
+
+private function guiBase pName, pRect
+   local tObj
+   put guiNew("graphic", pName) into tObj
+   set the style of tObj to "rectangle"
+   set the filled of tObj to true
+   set the lineSize of tObj to 1
+   set the rect of tObj to pRect
+   set the backgroundColor of tObj to Theme.Get("bg")
+   set the foregroundColor of tObj to Theme.Get("border")
+   set the uThemeSkip of tObj to true
+   return tObj
+end guiBase
+
+private command guiPartsProp pObj, pProp, pFlag
+   local tPart
+   repeat for each line tPart in the uGuiParts of pObj
+      if pProp is "visible" then
+         set the visible of tPart to pFlag
+      else
+         set the enabled of tPart to pFlag
+      end if
+   end repeat
+end guiPartsProp
+
+private function guiHelpScript
+   return "on mouseEnter" & return & "   Gui.Help the long id of me" & return & "   pass mouseEnter" & return & "end mouseEnter"
+end guiHelpScript
+
+-- the mouse came to a widget with help=: the window hears guiHelp name, words
+command Gui.Help pObj
+   dispatch "guiHelp" to guiStackOf(pObj) with the uGuiName of pObj, the uGuiHelp of pObj
+end Gui.Help
+
+-- size= align= color= style= : how a widget's words look
+private command guiWords pObj, pKind, pWidgetA
+   local tSize, tRoom
+   if pKind is not among the words of "label button toggle radio choice field text list" then exit guiWords
+   put pWidgetA["opt"]["size"] into tSize
+   if tSize is an integer then
+      set the textSize of pObj to tSize
+      if pKind is "label" then
+         -- a small label: no room lost round the words, one line in the middle of its height
+         put 0 into tRoom
+         if the height of pObj < 2 * tSize + 6 then put max(0, trunc((the height of pObj - tSize * 1.35) / 2)) into tRoom
+         set the margins of pObj to 0, tRoom + 4, 0, 4        -- the engine takes 4 off the top and bottom margins
+         set the dontWrap of pObj to (the height of pObj < 2 * tSize + 6)
+      end if
+   end if
+   if pWidgetA["opt"]["align"] is not empty then set the textAlign of pObj to pWidgetA["opt"]["align"]
+   if pWidgetA["opt"]["style"] is not empty then set the textStyle of pObj to pWidgetA["opt"]["style"]
+   set the uGuiColor of pObj to pWidgetA["opt"]["color"]
+end guiWords
+
+-- draws a widget's parts again: after a change, a resize, being switched on or off
+private command guiRedraw pObj
+   if the uGuiParts of pObj is empty then exit guiRedraw
+   switch the uGuiKind of pObj
+      case "icon"
+         guiDrawIcon pObj
+         break
+      case "table"
+         guiDrawTable pObj
+         break
+      case "progress"
+         guiDrawProgress pObj
+         break
+      case "slider"
+         guiDrawBar pObj
+         break
+   end switch
+end guiRedraw
+
+private function guiMix pColor, pPart
+   set the itemDelimiter to comma
+   return trunc(item 1 of pColor * pPart) & comma & trunc(item 2 of pColor * pPart) & comma & trunc(item 3 of pColor * pPart)
+end guiMix
+
+-- ---- icon: a small button with a drawn picture. value= or toggles=true: it stays in or out.
+-- group=<word>: of all icons with that word one is in, as with radio buttons.
+private function guiMakeIcon pName, pRect, pWidgetA
+   local tObj, tGlyph
+   put guiBase(pName, pRect) into tObj
+   put guiAddPart("graphic", pName, "_glyph") into tGlyph
+   set the style of tGlyph to "polygon"
+   set the filled of tGlyph to false
+   set the lineSize of tGlyph to 1
+   set the uGuiGlyph of tObj to pWidgetA["opt"]["glyph"]
+   set the uGuiToggles of tObj to (pWidgetA["opt"]["toggles"] is true or pWidgetA["opt"]["value"] is not empty or pWidgetA["opt"]["group"] is not empty)
+   set the uGuiValue of tObj to (pWidgetA["opt"]["value"] is true)
+   guiOwn tObj, tGlyph, guiIconScript() & return & guiHelpScript()
+   if sGlyphs[pWidgetA["opt"]["glyph"]] is empty then
+      guiProblem pWidgetA["line"], "native: no picture named" && quote & pWidgetA["opt"]["glyph"] & quote && "(" & pName & "): a plain box"
+   end if
+   return tObj
+end guiMakeIcon
+
+private function guiIconScript
+   return "on mouseDown pButton" & return & "   if pButton is 1 then Gui.IconPress the long id of me, true" & return & "   if pButton is not 1 then pass mouseDown" & return & "end mouseDown" & return \
+         & "on mouseUp pButton" & return & "   if pButton is 1 then Gui.IconClick the long id of me" & return & "end mouseUp" & return \
+         & "on mouseRelease" & return & "   Gui.IconPress the long id of me, false" & return & "end mouseRelease"
+end guiIconScript
+
+command Gui.IconPress pObj, pDown
+   set the uGuiDown of pObj to (pDown is true)
+   guiRedraw pObj
+end Gui.IconPress
+
+command Gui.IconClick pObj
+   set the uGuiDown of pObj to false
+   if the enabled of pObj is false then exit Gui.IconClick
+   if the uGuiGroup of pObj is not empty then
+      guiOnlyOne pObj
+   else if the uGuiToggles of pObj is true then
+      set the uGuiValue of pObj to not (the uGuiValue of pObj)
+   end if
+   guiRedraw pObj
+   Gui.Fire pObj
+end Gui.IconClick
+
+private command guiDrawIcon pObj
+   local tGlyph, tIn, tL, tT, tW, tH, tLine, tOut, tInk
+   put line 1 of the uGuiParts of pObj into tGlyph
+   put (the uGuiValue of pObj is true or the uGuiDown of pObj is true) into tIn
+   put Theme.Get("text") into tInk
+   if tIn then put Theme.Get("accent") into tInk
+   if the enabled of pObj is false then put guiMix(Theme.Get("text"), 0.45) into tInk     -- grey, but still to be seen (the theme's "off" is not)
+   if tIn then
+      set the backgroundColor of pObj to Theme.Get("bg")
+   else
+      set the backgroundColor of pObj to Theme.Get("panel")
+   end if
+   set the foregroundColor of tGlyph to tInk
+   put the left of pObj into tL
+   put the top of pObj into tT
+   put the width of pObj - 1 into tW
+   put the height of pObj - 1 into tH
+   set the itemDelimiter to comma
+   repeat for each line tLine in sGlyphs[the uGuiGlyph of pObj]
+      if tLine is empty then
+         put return after tOut
+      else
+         put round(tL + tW * item 1 of tLine / 100) & comma & round(tT + tH * item 2 of tLine / 100) & return after tOut
+      end if
+   end repeat
+   set the points of tGlyph to tOut
+end guiDrawIcon
+
+-- ---- one of a group: the others go out
+private command guiOnlyOne pObj
+   local tCard, tObj, n, tKey
+   put the long id of the owner of pObj into tCard
+   repeat while word 1 of tCard is "group"
+      put the long id of the owner of tCard into tCard
+   end repeat
+   put the uGuiKind of pObj & "/" & the uGuiGroup of pObj into tKey
+   repeat with n = 1 to the number of controls of tCard
+      put the long id of control n of tCard into tObj
+      if the uGuiKind of tObj & "/" & the uGuiGroup of tObj is not tKey then next repeat
+      if the uGuiKind of tObj is "radio" then
+         set the hilite of tObj to (tObj is pObj)
+      else if (the uGuiValue of tObj is true) is not (tObj is pObj) then
+         set the uGuiValue of tObj to (tObj is pObj)
+         guiRedraw tObj
+      end if
+   end repeat
+end guiOnlyOne
+
+command Gui.RadioPick pObj
+   guiOnlyOne pObj
+   Gui.Fire pObj
+end Gui.RadioPick
+
+-- ---- picture: an image file. file= is a full path, or one beside the .gui file
+private command guiPictureFile pObj, pFile
+   if pFile is not empty and there is not a file pFile and there is a file (sFolder & "/" & pFile) then put sFolder & "/" & pFile into pFile
+   if pFile is not empty and there is not a file pFile then
+      guiProblem 0, "native: no picture file" && pFile
+      put empty into pFile
+   end if
+   set the uGuiFile of pObj to pFile
+   set the filename of pObj to pFile
+end guiPictureFile
+
+-- ---- progress: how much is done, from min= to max=
+private function guiMakeProgress pName, pRect, pWidgetA
+   local tObj
+   put guiBase(pName, pRect) into tObj
+   guiNumbers tObj, pWidgetA
+   guiOwn tObj, guiAddPart("graphic", pName, "_fill"), empty
+   return tObj
+end guiMakeProgress
+
+-- min= max= value= of a drawn progress or slider
+private command guiNumbers pObj, pWidgetA
+   local tMin, tMax, tValue
+   put pWidgetA["opt"]["min"] into tMin
+   put pWidgetA["opt"]["max"] into tMax
+   put pWidgetA["opt"]["value"] into tValue
+   if tMin is not a number then put 0 into tMin
+   if tMax is not a number then put 100 into tMax
+   if tMax < tMin then put tMin into tMax
+   if tValue is not a number then put tMin into tValue
+   set the uGuiMin of pObj to tMin
+   set the uGuiMax of pObj to tMax
+   set the uGuiWhole of pObj to not ("." is in tMin or "." is in tMax)
+   set the uGuiValue of pObj to max(tMin, min(tMax, tValue))
+end guiNumbers
+
+-- how far along a value is: 0 to 1
+private function guiShare pObj, pValue
+   if the uGuiMax of pObj <= the uGuiMin of pObj then return 0
+   return max(0, min(1, (pValue - the uGuiMin of pObj) / (the uGuiMax of pObj - the uGuiMin of pObj)))
+end guiShare
+
+private command guiDrawProgress pObj
+   local tFill, tWide
+   put line 1 of the uGuiParts of pObj into tFill
+   put round((the width of pObj - 2) * guiShare(pObj, the uGuiValue of pObj)) into tWide
+   set the backgroundColor of tFill to Theme.Get("accent")
+   set the rect of tFill to the left of pObj + 1, the top of pObj + 1, the left of pObj + 1 + max(1, tWide), the bottom of pObj - 1
+   set the visible of tFill to (tWide > 0 and the visible of pObj)
+end guiDrawProgress
+
+-- ---- slider face=bar: a drawn bar. The fill shows where things are now (Gui.SetSlider name, value, now), the
+-- upright mark is the setting. It fires on every step of a drag. lock=<icon>: while that icon is in, it stays.
+private function guiMakeBar pName, pRect, pWidgetA
+   local tObj, tFill, tMark
+   put guiBase(pName, pRect) into tObj
+   guiNumbers tObj, pWidgetA
+   set the uGuiFace of tObj to "bar"
+   set the uGuiNow of tObj to the uGuiValue of tObj
+   put guiAddPart("graphic", pName, "_fill") into tFill
+   put guiAddPart("graphic", pName, "_mark") into tMark
+   guiOwn tObj, tFill & return & tMark, guiBarScript() & return & guiHelpScript()
+   return tObj
+end guiMakeBar
+
+private function guiBarScript
+   return "on mouseDown pButton" & return & "   Gui.SlideStart the long id of me" & return & "   Gui.SlideTo item 1 of the mouseLoc" & return & "end mouseDown" & return \
+         & "on mouseMove pX, pY" & return & "   Gui.SlideTo pX" & return & "end mouseMove" & return \
+         & "on mouseUp" & return & "   Gui.SlideEnd" & return & "end mouseUp" & return \
+         & "on mouseRelease" & return & "   Gui.SlideEnd" & return & "end mouseRelease"
+end guiBarScript
+
+command Gui.SlideStart pObj
+   if the enabled of pObj is false then exit Gui.SlideStart
+   put pObj into sSliding
+end Gui.SlideStart
+
+command Gui.SlideTo pX
+   local tShare, tValue
+   if sSliding is empty then exit Gui.SlideTo
+   if guiIsLocked(sSliding) then
+      -- the window may say so
+      dispatch "guiLocked" to guiStackOf(sSliding) with the uGuiName of sSliding
+      put empty into sSliding
+      exit Gui.SlideTo
+   end if
+   put max(0, min(1, (pX - the left of sSliding) / max(1, the width of sSliding))) into tShare
+   put the uGuiMin of sSliding + tShare * (the uGuiMax of sSliding - the uGuiMin of sSliding) into tValue
+   if the uGuiWhole of sSliding is true then put round(tValue) into tValue
+   if tValue is the uGuiValue of sSliding then exit Gui.SlideTo
+   guiSliderSet sSliding, tValue
+   Gui.Fire sSliding
+end Gui.SlideTo
+
+command Gui.SlideEnd
+   put empty into sSliding
+end Gui.SlideEnd
+
+private function guiIsLocked pObj
+   local tLock
+   if the uGuiLock of pObj is empty then return false
+   put guiStackOf(pObj) into sStack
+   put guiControl(the uGuiLock of pObj) into tLock
+   if tLock is empty then return false
+   return guiValueOf(tLock) is true
+end guiIsLocked
+
+command Gui.SetSlider pName, pValue, pNow
+   local tObj
+   put guiControl(pName) into tObj
+   if tObj is empty then return "no widget" && quote & pName & quote
+   set the uGuiNow of tObj to pNow
+   guiSliderSet tObj, pValue
+end Gui.SetSlider
+
+private command guiDrawBar pObj
+   local tFill, tMark, tAt, tWide
+   put line 1 of the uGuiParts of pObj into tFill
+   put line 2 of the uGuiParts of pObj into tMark
+   if the uGuiNow of pObj is not a number then set the uGuiNow of pObj to the uGuiValue of pObj
+   put round((the width of pObj - 2) * guiShare(pObj, the uGuiNow of pObj)) into tWide
+   put the left of pObj + round((the width of pObj - 2) * guiShare(pObj, the uGuiValue of pObj)) into tAt
+   if the enabled of pObj then
+      set the backgroundColor of tFill to Theme.Get("hilite")
+      set the backgroundColor of tMark to Theme.Get("accent")
+   else
+      set the backgroundColor of tFill to Theme.Get("off")
+      set the backgroundColor of tMark to Theme.Get("dim")
+   end if
+   set the rect of tFill to the left of pObj + 1, the top of pObj + 4, the left of pObj + 1 + max(1, tWide), the bottom of pObj - 4
+   set the visible of tFill to (tWide > 0 and the visible of pObj)
+   set the rect of tMark to tAt, the top of pObj, tAt + 3, the bottom of pObj
+end guiDrawBar
+
+-- ---- table: rows with columns. cols=name:width:align,... (width * : what is left). Two columns are drawn:
+-- "dot" (the cell is a colour, r,g,b) and "bar" (the cell is a number 0 to 100: that much of it is red).
+-- row= is a row's height. A click picks a row and fires its number; a double click sends guiOpen name, row.
+private function guiMakeTable pName, pRect, pWidgetA
+   local tObj, tParts, tCol, n, tPart, tCols
+   put guiBase(pName, pRect) into tObj
+   put pWidgetA["opt"]["cols"] into tCols
+   if tCols is empty then put "name:*" into tCols
+   set the uGuiCols of tObj to tCols
+   set the uGuiRow of tObj to 16
+   if pWidgetA["opt"]["row"] is an integer then set the uGuiRow of tObj to pWidgetA["opt"]["row"]
+   set the uGuiTextSize of tObj to 11
+   if pWidgetA["opt"]["size"] is an integer then set the uGuiTextSize of tObj to pWidgetA["opt"]["size"]
+   set the uGuiPick of tObj to 0
+   set the uGuiTop of tObj to 0
+   put 0 into n
+   set the itemDelimiter to comma
+   repeat for each item tCol in tCols
+      add 1 to n
+      put guiAddPart("field", pName, "_col" & n) into tPart
+      set the lockText of tPart to true
+      set the traversalOn of tPart to false
+      set the dontWrap of tPart to true
+      set the opaque of tPart to false
+      set the showBorder of tPart to false
+      set the threeD of tPart to false
+      set the margins of tPart to 2,4,2,4                      -- the engine takes 4 off the top and bottom margins
+      set the fixedLineHeight of tPart to true
+      set the textSize of tPart to the uGuiTextSize of tObj
+      set the textHeight of tPart to the uGuiRow of tObj
+      set the foregroundColor of tPart to Theme.Get("text")
+      put tPart & return after tParts
+   end repeat
+   repeat for each word tCol in "good bad"
+      put guiAddPart("graphic", pName, "_" & tCol) into tPart
+      set the style of tPart to "polygon"
+      set the filled of tPart to false
+      set the lineSize of tPart to 2
+      set the foregroundColor of tPart to "0,200,0"
+      if tCol is "bad" then set the foregroundColor of tPart to "230,0,0"
+      put tPart & return after tParts
+   end repeat
+   put guiAddPart("graphic", pName, "_pick") into tPart
+   set the filled of tPart to false
+   set the lineSize of tPart to 1
+   set the foregroundColor of tPart to Theme.Get("accent")
+   put tPart & return after tParts
+   put guiAddPart("graphic", pName, "_thumb") into tPart
+   set the backgroundColor of tPart to Theme.Get("dim")
+   put tPart after tParts
+   guiOwn tObj, tParts, guiTableScript() & return & guiHelpScript()
+   return tObj
+end guiMakeTable
+
+private function guiTableScript
+   return "on mouseDown pButton" & return & "   if pButton is 1 then Gui.TableClick the long id of me, the mouseLoc" & return & "   if pButton is not 1 then pass mouseDown" & return & "end mouseDown" & return \
+         & "on mouseDoubleUp" & return & "   Gui.TableOpen the long id of me" & return & "end mouseDoubleUp" & return \
+         & "on rawKeyDown pKey" & return & "   if pKey is 65308 then" & return & "      Gui.TableScroll the long id of me, 3" & return \
+         & "   else if pKey is 65309 then" & return & "      Gui.TableScroll the long id of me, -3" & return & "   else" & return & "      pass rawKeyDown" & return & "   end if" & return & "end rawKeyDown"
+end guiTableScript
+
+-- pRows: one row a line, tabs between the cells. pColors and pStyles, if given: one line for each row
+command Gui.SetTable pName, pRows, pColors, pStyles
+   local tObj, tCount
+   put guiControl(pName) into tObj
+   if tObj is empty then return "no widget" && quote & pName & quote
+   if the uGuiKind of tObj is not "table" then return quote & pName & quote && "is not a table"
+   set the uGuiRows of tObj to pRows
+   set the uGuiColors of tObj to pColors
+   set the uGuiStyles of tObj to pStyles
+   put the number of lines of pRows into tCount
+   if the uGuiPick of tObj > tCount then set the uGuiPick of tObj to 0
+   guiRedraw tObj
+end Gui.SetTable
+
+private function guiTableSees pObj
+   return max(1, (the height of pObj) div (the uGuiRow of pObj))
+end guiTableSees
+
+private command guiTablePick pObj, pRow
+   local tSees
+   if pRow < 1 or pRow > the number of lines of the uGuiRows of pObj then put 0 into pRow
+   set the uGuiPick of pObj to pRow
+   put guiTableSees(pObj) into tSees
+   if pRow > 0 then
+      if pRow <= the uGuiTop of pObj then set the uGuiTop of pObj to pRow - 1
+      if pRow > the uGuiTop of pObj + tSees then set the uGuiTop of pObj to pRow - tSees
+   end if
+   guiRedraw pObj
+end guiTablePick
+
+command Gui.TableScroll pObj, pRows
+   set the uGuiTop of pObj to the uGuiTop of pObj + pRows
+   guiRedraw pObj
+end Gui.TableScroll
+
+command Gui.TableClick pObj, pAt
+   local tCount, tSees, tShare
+   if the enabled of pObj is false then exit Gui.TableClick
+   set the itemDelimiter to comma
+   put the number of lines of the uGuiRows of pObj into tCount
+   put guiTableSees(pObj) into tSees
+   if tCount > tSees and item 1 of pAt >= the right of pObj - 6 then
+      put (item 2 of pAt - the top of pObj) / the height of pObj into tShare
+      set the uGuiTop of pObj to round(tShare * tCount - tSees / 2)
+      guiRedraw pObj
+      exit Gui.TableClick
+   end if
+   guiTablePick pObj, the uGuiTop of pObj + 1 + (item 2 of pAt - the top of pObj) div the uGuiRow of pObj
+   Gui.Fire pObj
+end Gui.TableClick
+
+command Gui.TableOpen pObj
+   if the uGuiPick of pObj < 1 or the enabled of pObj is false then exit Gui.TableOpen
+   dispatch "guiOpen" to guiStackOf(pObj) with the uGuiName of pObj, the uGuiPick of pObj
+end Gui.TableOpen
+
+private command guiDrawTable pObj
+   local tRow, tCount, tSees, tTop, tCols, tCol, n, i, tPart, tX, tWide, tFree, tRows, tCells, tLines, tCell
+   local tGood, tBad, tColors, tStyles, tColorLines, tL, tT, tR, tB, tY, tSplit, tAt, tName
+   put the uGuiRow of pObj into tRow
+   put the uGuiRows of pObj into tRows
+   put the number of lines of tRows into tCount
+   put guiTableSees(pObj) into tSees
+   put max(0, min(the uGuiTop of pObj, tCount - tSees)) into tTop
+   set the uGuiTop of pObj to tTop
+   put line tTop + 1 to tTop + tSees of tRows into tRows
+   put line tTop + 1 to tTop + tSees of the uGuiColors of pObj into tColors
+   put line tTop + 1 to tTop + tSees of the uGuiStyles of pObj into tStyles
+   put the left of pObj into tL
+   put the top of pObj into tT
+   put the right of pObj into tR
+   put the bottom of pObj into tB
+   if tCount > tSees then subtract 6 from tR
+   put the uGuiCols of pObj into tCols
+   -- what is left for the * column
+   put tR - tL into tFree
+   set the itemDelimiter to ":"
+   repeat for each line tCol in replaceText(tCols, comma, return)
+      if item 2 of tCol is a number then subtract item 2 of tCol from tFree
+   end repeat
+   put tL into tX
+   put 0 into n
+   repeat for each line tCol in replaceText(tCols, comma, return)
+      add 1 to n
+      put line n of the uGuiParts of pObj into tPart
+      set the itemDelimiter to ":"
+      put item 1 of tCol into tName
+      put item 2 of tCol into tWide
+      if tWide is not a number then put max(1, tFree) into tWide
+      set the rect of tPart to tX, tT, tX + tWide, tB
+      if item 3 of tCol is not empty then set the textAlign of tPart to item 3 of tCol
+      set the itemDelimiter to tab
+      put empty into tCells
+      put empty into tColorLines
+      put 0 into i
+      repeat for each line tLines in tRows
+         put item n of tLines into tCell
+         if tName is "dot" then
+            put tCell & return after tColorLines
+            if tCell is empty then
+               put space & return after tCells
+            else
+               put numToCodepoint(8226) & return after tCells
+            end if
+         else if tName is "bar" then
+            put space & return after tCells
+            if tCell is a number then
+               put tT + i * tRow + tRow div 2 into tY
+               put tX + 2 + round((tWide - 4) * (100 - tCell) / 100) into tSplit
+               if tCell < 100 then put (tX + 2) & comma & tY & return & tSplit & comma & tY & return & return after tGood
+               if tCell > 0 then put tSplit & comma & tY & return & (tX + tWide - 2) & comma & tY & return & return after tBad
+            end if
+         else
+            put tCell & return after tCells
+         end if
+         add 1 to i
+      end repeat
+      set the text of tPart to char 1 to -2 of tCells
+      if tName is not "dot" then put tColors into tColorLines
+      repeat with i = 1 to the number of lines of tRows
+         if line i of tCells is empty then next repeat
+         if line i of tColorLines is not empty then set the foregroundColor of line i of tPart to line i of tColorLines
+         if line i of tStyles is not empty then set the textStyle of line i of tPart to line i of tStyles
+      end repeat
+      add tWide to tX
+   end repeat
+   set the points of (line n + 1 of the uGuiParts of pObj) to tGood     -- OXT needs the brackets
+   set the points of (line n + 2 of the uGuiParts of pObj) to tBad
+   -- the row that is picked, and where in a long table we are
+   put line n + 3 of the uGuiParts of pObj into tPart
+   put the uGuiPick of pObj - tTop into tAt
+   if tAt >= 1 and tAt <= tSees then
+      set the rect of tPart to tL, tT + (tAt - 1) * tRow, tR, min(tB, tT + tAt * tRow)
+      if the uGuiDim of pObj is true then
+         set the foregroundColor of tPart to guiMix(Theme.Get("accent"), 0.5)
+      else
+         set the foregroundColor of tPart to Theme.Get("accent")
+      end if
+      set the visible of tPart to the visible of pObj
+   else
+      set the visible of tPart to false
+   end if
+   put line n + 4 of the uGuiParts of pObj into tPart
+   if tCount > tSees then
+      put tT + round((tB - tT) * tTop / tCount) into tY
+      set the rect of tPart to tR + 1, tY, tR + 6, tY + max(4, round((tB - tT) * tSees / tCount))
+      set the visible of tPart to the visible of pObj
+   else
+      set the visible of tPart to false
+   end if
+end guiDrawTable
+
+-- of two tables, the one the buttons do not work on: its mark is darker
+command Gui.Dim pName, pFlag
+   local tObj
+   put guiControl(pName) into tObj
+   if tObj is empty then return "no widget" && quote & pName & quote
+   set the uGuiDim of tObj to (pFlag is true)
+   guiRedraw tObj
+end Gui.Dim
 
 ## ---------------------------------------------------------------------------------
 ## Resizing by stick=
@@ -1577,6 +2317,10 @@ command Gui.Resize pWidth, pHeight
          end if
       end repeat
       put tLeft into tTodo
+   end repeat
+   repeat with n = 1 to the number of controls of tCard
+      put the long id of control n of tCard into tObj
+      if the uGuiParts of tObj is not empty then guiRedraw tObj
    end repeat
    unlock screen
    return empty
@@ -1835,6 +2579,10 @@ private function guiReadOne pObj, pNamesA, pTabsA, pBar
    else if tW["kind"] is not among the words of "menu popup" then
       -- (a popup opens at the mouse: where its hidden button sits is not carried)
       put guiReadPlace(the rect of pObj, tBaseX, tBaseY) into tW["place"]
+      if tW["opt"]["inset"] is not empty and the uGuiPlace of pObj is not empty then
+         -- the control is only the drawn part of the place
+         put (item 1 of tW["place"] - item 1 of tW["opt"]["inset"]) & comma & (item 2 of tW["place"] - item 2 of tW["opt"]["inset"]) & comma & the uGuiPlace of pObj into tW["place"]
+      end if
       if tW["kind"] is "tabs" and the uGuiKind of pObj is "tabs" then
          -- a built tabs widget's control is its page, which starts under the tab strip
          put item 1 of tW["place"] & comma & (item 2 of tW["place"] - kTabHeight + 1) & comma & item 3 of tW["place"] & comma & (item 4 of tW["place"] + kTabHeight - 1) into tW["place"]
@@ -1874,12 +2622,19 @@ private function guiReadBuilt pObj
    put empty into tValue
    switch tKind
       case "label"
-         put guiReadClean(the text of pObj) into tW["label"]
+         put guiReadClean(replaceText(the text of pObj, return, "\n")) into tW["label"]
          break
       case "button"
       case "toggle"
+      case "radio"
          put guiReadClean(the label of pObj) into tW["label"]
-         if tKind is "toggle" and the hilite of pObj then put "true" into tValue
+         if tKind is not "button" and the hilite of pObj then put "true" into tValue
+         break
+      case "icon"
+         if the uGuiToggles of pObj is true then put the uGuiValue of pObj into tValue
+         break
+      case "progress"
+         put the uGuiValue of pObj into tValue
          break
       case "choice"
          put guiReadItems(the text of pObj) into tW["label"]
@@ -1918,7 +2673,7 @@ private function guiReadBuilt pObj
          put guiReadClean(the uGuiItems of pObj) into tW["label"]
          break
    end switch
-   if tKind is among the words of "toggle choice list field text slider tabs" then
+   if tKind is among the words of "toggle radio icon progress choice list field text slider tabs" then
       guiOptPut tW, "value", tValue
    end if
    return tW
