@@ -1867,7 +1867,7 @@ private command guiDrawIcon pObj
    put (the uGuiValue of pObj is true or the uGuiDown of pObj is true) into tIn
    put Theme.Get("text") into tInk
    if tIn then put Theme.Get("accent") into tInk
-   if the enabled of pObj is false then put Theme.Get("off") into tInk
+   if the enabled of pObj is false then put guiMix(Theme.Get("text"), 0.45) into tInk     -- grey, but still to be seen (the theme's "off" is not)
    if tIn then
       set the backgroundColor of pObj to Theme.Get("bg")
    else
