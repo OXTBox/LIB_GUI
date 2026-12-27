@@ -64,7 +64,7 @@ button	tell	564,624,140,28	Tell Claude	stick=left,bottom	tip=Ask the AI to read 
 | Icons | a label may be a Unicode symbol (`▶`, `⚙`); there are no image files in a layout |
 | Line 1 | `gui 1`: the format's number, so old files can be read forever |
 
-### The widget kinds (fourteen; a new kind is added here first)
+### The widget kinds (nineteen; a new kind is added here first)
 
 | Kind | What it is | Value it holds | Native face | raygui face |
 |---|---|---|---|---|
@@ -82,6 +82,11 @@ button	tell	564,624,140,28	Tell Claude	stick=left,bottom	tip=Ask the AI to read 
 | `menu` | one menu of the menu bar | - | `Theme.MenuBar` + a pulldown | a button that drops a list |
 | `view` | an empty rectangle the app draws in (the 3D picture, a map) | - | an image or graphic | the place the scene is drawn |
 | `line` | a dividing line | - | a line graphic | `GuiLine` |
+| `icon` | a drawn picture to press, or one that stays in | true / false | a graphic | not yet |
+| `radio` | one of a `group=` | true / false | a radio button | not yet |
+| `table` | rows and columns | the row's number | graphics and a field for each column | not yet |
+| `picture` | an image file | the file | an image | not yet |
+| `progress` | how much is done | the number | graphics | not yet |
 
 ### The options
 

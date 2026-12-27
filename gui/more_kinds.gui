@@ -1,0 +1,18 @@
+# one of every kind added on 27 Dec 2026: icon, radio, table, picture, progress, a slider with a lock
+gui	1
+window	MoreKinds	520,330	More kinds	min=420,280
+label	heading	12,8,300,18	Small words, 11 points	size=11	color=120,200,255
+icon	plus	12,32,28,28	glyph=plus	help=One press
+icon	ships	46,32,28,28	glyph=ship	value=true	help=Stays in or out
+icon	byA	90,32,20,20	glyph=plus	group=show	value=true
+icon	byB	112,32,20,20	glyph=ship	group=show
+icon	late	136,28,32,32	glyph=ship	inset=8,8,16,16
+radio	small	190,30,90,22	Small	group=size	value=true
+radio	large	280,30,90,22	Large	group=size
+slider	growth	12,72,200,19	min=0	max=1000	value=400	face=bar	lock=growthLock
+icon	growthLock	218,72,14,18	glyph=lock	value=false
+slider	plain	12,98,200,20	value=30	lock=growthLock
+progress	built	12,126,220,14	value=35	stick=left,top,right
+table	fleet	12,150,260,96	cols=dot:14,name:120,bar:40,numbers:*:right	row=16	stick=left,top,right,bottom
+picture	art	300,150,200,96	stick=top,right
+label	two	12,256,200,40	First line\nsecond line	size=11	stick=left,bottom
