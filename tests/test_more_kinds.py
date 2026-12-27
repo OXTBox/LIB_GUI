@@ -23,6 +23,7 @@ on openStack
    Gui.Glyph "plus", "50,15" & cr & "50,85" & cr & cr & "15,50" & cr & "85,50"
    Gui.Glyph "ship", "50,10" & cr & "80,85" & cr & "20,85" & cr & "50,10"
    Gui.Glyph "lock", "10,45" & cr & "90,45" & cr & "90,95" & cr & "10,95" & cr & "10,45" & cr & cr & "25,45" & cr & "25,15" & cr & "75,15" & cr & "75,45"
+   if "OWN" is "-- own" then set the script of card 1 of me to "on mouseUp" & cr & "   pass mouseUp" & cr & "end mouseUp"
    Gui.Build Gui.Load("%s/gui/more_kinds.gui"), "GuiTest"
    Gui.SetTable "fleet", testRows(), "255,255,255" & cr & "255,200,0"
 end openStack
@@ -62,6 +63,50 @@ def check(what, got, want):
         bad.append('%s: %r, not %r' % (what, got, want))
 
 
+def drawn_buttons(own):
+    """button, toggle, radio: drawn, one set of handlers in the card (or, when the card has its own, a script each)"""
+    where = 'own card script: ' if own else ''
+    with tempfile.TemporaryDirectory() as work:
+        src, gui = os.path.join(work, 'GuiTest.livecodescript'), os.path.join(work, 'b.gui')
+        open(gui, 'w').write('gui\t1\nwindow\tw\t300,200\tW\nbutton\tgo\t10,10,80,24\tGo\ntoggle\ton\t10,50,120,22\tOn or off\tvalue=true\nradio\ta\t10,80,80,22\tA\tgroup=g\tvalue=true\n'
+                             'radio\tb\t100,80,80,22\tB\tgroup=g\nfield\ttyped\t10,120,100,22\tx\n')
+        open(src, 'w').write((HOST.replace('"OWN"', '"-- own"' if own else '"no"') % (ROOT, ROOT)).replace(ROOT + '/gui/more_kinds.gui', gui))
+        make_harvest(src, os.path.join(work, 'stack'))
+        rt = StackRuntime(os.path.join(work, 'stack'), files_dir=os.path.join(work, 'files'), real_folders=True)
+        rt.start_programs = False
+        view = View(rt, hidden=True)
+        rt.open()
+        view.frame()
+        ask = lambda e: str(ObjInterp(rt, rt.default_stack.current).ev(parse_expr(e), Frame([])))   # noqa: E731
+        do = lambda t: rt.run_in(ObjInterp(rt, rt.default_stack.current), t)                       # noqa: E731
+
+        def heard():
+            t = str(rt.G.get('gheard', '')).strip()
+            rt.G['gheard'] = ''
+            return t
+        heard()
+        said = lambda what, want: check(where + what, heard(), want)       # noqa: E731
+        rt.click('40,20'); said('a button', 'go=Go')
+        rt.double_click('40,20'); said('two quick clicks are two', 'go=Go\ngo=Go')
+        o = rt.mouse_down(40, 20); rt.mouse_move(200, 150); rt.mouse_up(200, 150, down_on=o); said('let go beside it: nothing', '')
+        check(where + 'and it is out again', ask('the uGuiDown of control "go"'), 'false')
+        rt.click('80,60'); said('a toggle, on its words', 'on=false'); check(where + 'its mark goes', ask('the visible of control "on_mark"'), 'false')
+        rt.click('18,60'); said('on its box', 'on=true'); check(where + 'its mark is back', ask('the visible of control "on_mark"'), 'true')
+        o = rt.mouse_down(18, 60); rt.mouse_move(90, 62); rt.mouse_up(90, 62, down_on=o); said('pressed on the box, let go on the words', 'on=false')
+        rt.click('150,90'); said('a radio button', 'b=true'); check(where + 'the other goes out', ask('Gui.Get("a") && the visible of control "a_mark"'), 'false false')
+        do('focus on field "typed"'); do('Gui.Enable "go", false'); rt.click('40,20'); said('switched off', '')
+        do('Gui.Enable "go", true\nGui.Set "go", "Now"'); rt.click('40,20'); said('other words', 'go=Now')
+        check(where + 'the keyboard is free after a click', ask('the focusedObject'), '')
+        do('Gui.Show "a", false\nGui.Show "a", true'); check(where + 'shown again without a mark', ask('the visible of control "a_mark"'), 'false')
+        check(where + 'scripts in the widgets', ask('the script of control "go" is empty'), 'false' if own else 'true')
+        check(where + 'read back', 'toggle\ton\t10,50,120,22\tOn or off' in ask('Gui.FromStack("GuiTest")'), True)
+        for e in list(rt.errors) + list(getattr(rt, 'load_errors', [])):
+            bad.append('script error: ' + ' '.join(map(str, e))[:300])
+        view.close()
+
+
+for own in (False, True):
+    drawn_buttons(own)
 with tempfile.TemporaryDirectory() as work:
     src = os.path.join(work, 'GuiTest.livecodescript')
     open(src, 'w').write(HOST % (ROOT, ROOT))

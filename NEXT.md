@@ -33,7 +33,14 @@ Stages 1 and 2 of PLAN.md section 7, the first working slice, in `livecode/lib_g
 
 `icon radio table picture progress`, and a slider with `face=bar` and `lock=<icon>`: what they do is in the header of
 `livecode/lib_gui.livecodescript`, one of each is in `gui/more_kinds.gui`. `tests/test_more_kinds.py` clicks them in a hidden
-window of xtalk_py (43 checks). Not run in OXT or LiveCode yet, and `OXT-BEYOND/tests/t41_lib_gui.txt` was not run again after the change.
+window of xtalk_py (77 checks). Not run in OXT or LiveCode yet, and `OXT-BEYOND/tests/t41_lib_gui.txt` was not run again after the change.
+
+### Buttons are drawn (27 Dec 2026)
+
+`button toggle radio` are graphics now, as `icon` was, and none of the four has a script. `Gui.Build` gives the card one set of
+mouse handlers that call `Gui.Mouse` with the target. A card with mouse handlers of its own is left alone; its widgets then get a
+script each. `button "name"` in other code no longer finds them: use `control "name"`, and `Gui.Get` for a toggle's value, not `the hilite`.
+Not run in OXT or LiveCode; `OXT-BEYOND/tests/t41_lib_gui.txt` was not run and may look for real buttons.
 
 ### The popup kind (18 Nov): right-click menus
 
