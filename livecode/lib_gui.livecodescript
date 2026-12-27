@@ -2233,8 +2233,8 @@ private command guiDrawTable pObj
       end repeat
       add tWide to tX
    end repeat
-   set the points of line n + 1 of the uGuiParts of pObj to tGood
-   set the points of line n + 2 of the uGuiParts of pObj to tBad
+   set the points of (line n + 1 of the uGuiParts of pObj) to tGood     -- OXT needs the brackets
+   set the points of (line n + 2 of the uGuiParts of pObj) to tBad
    -- the row that is picked, and where in a long table we are
    put line n + 3 of the uGuiParts of pObj into tPart
    put the uGuiPick of pObj - tTop into tAt

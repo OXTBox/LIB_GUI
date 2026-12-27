@@ -5,7 +5,7 @@
 
 xtalk_py and LIB_THEME are looked for beside this folder; XTALK_PY names xtalk_py elsewhere. This does not run OXT or LiveCode.
 """
-import os, sys, tempfile
+import os, re, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 XT = os.environ.get('XTALK_PY') or os.path.join(os.path.dirname(ROOT), 'xtalk_py')
 sys.path[:0] = [XT, os.path.join(XT, 'tools')]
@@ -50,6 +50,10 @@ on resizeStack pWide, pHigh
 end resizeStack
 '''
 bad, done = [], [0]
+# xtalk_py takes this and OXT does not (error 77, "can't find object"): a line of a property needs brackets to be an object
+for n, text in enumerate(open(os.path.join(ROOT, 'livecode', 'lib_gui.livecodescript'), encoding='utf-8'), 1):
+    if re.search(r'^\s*set the \w+ of line [^"]* of the \w+ of ', text):
+        bad.append('lib_gui line %d: brackets are missing round "line ... of the ..."' % n)
 
 
 def check(what, got, want):
