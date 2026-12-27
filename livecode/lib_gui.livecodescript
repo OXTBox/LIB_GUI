@@ -50,8 +50,10 @@ script "lib_gui"
 ##   panel     also face=none: holds others, but shows nothing itself
 ##   \n in a label is a new line. size= align= color= style= are for labels. help=<words> on any drawn kind:
 ##   the window hears guiHelp name, words when the mouse comes to it
-## Native look (dark theme): menus and choices are dark with light text when closed and switch to
-## dark text while their list is open (LIB_THEME's menu rule); a list's selected line is light
+## menu and choice are drawn (27 Dec 2026): graphics, which Tab never comes to. A click (mouseUp) makes the window's
+##   one popup button (Gui.MenuFill) and shows it. What is picked goes to the first of these handlers that the
+##   card or the stack has:  menuPick.<widget> item   menuPick.<stack> widget, item   guiDo widget, item
+## Native look (dark theme): menus and choices are light on the panel's colour; a list's selected line is light
 ## text on the hilite colour; a field's hint= shows dimmed while it is empty (Gui.Get gives empty).
 ## The layout array:
 ##   tLayoutA["gui"]                     the format's number (1)
@@ -68,8 +70,9 @@ constant kKinds = "window panel label button toggle choice list field text slide
 constant kNativeKinds = "window panel label button toggle choice list field text slider tabs menu view line popup icon radio table picture progress"
 constant kTabHeight = 24
 constant kOptions = "do tip hint stick in tab value min max key may theme float glyph on end group inset toggles lock face cols row file help size align color style"
-constant kDrawnKinds = "icon table picture progress slider"   -- kinds with parts of their own to draw again
+constant kDrawnKinds = "icon table picture progress slider menu choice"   -- kinds with parts of their own to draw again
 constant kMenuBarHeight = 28
+constant kMenuPop = "guiMenuPop"   -- the one popup button of a window, made when a menu or choice is clicked
 
 local sProblems   -- what the last read found wrong, one a line; the native face adds its own
 local sStack      -- long id of the window Gui.Get / Set / Show / Enable act on
@@ -645,19 +648,18 @@ private function guiItems pLabel
    return pLabel
 end guiItems
 
+-- a menu's title: a graphic, so that Tab never comes to it (the owner, 27 Dec 2026)
 private command guiMakeMenu pName, pWidgetA, pX
    local tB, tW
-   reset the templateButton
-   create button pName
-   put it into tB
-   set the style of tB to "menu"
-   set the menuMode of tB to "pulldown"
-   set the label of tB to pName
-   set the text of tB to guiItems(pWidgetA["label"])
    put max(48, 9 * the number of chars of pName + 20) into tW
-   set the rect of tB to pX, 2, pX + tW, kMenuBarHeight - 2
+   put guiBase(pName, pX & ",2," & (pX + tW) & comma & (kMenuBarHeight - 2)) into tB
+   set the lineSize of tB to 0
+   set the showName of tB to true
+   set the label of tB to pName
+   set the uGuiItems of tB to guiItems(pWidgetA["label"])
    set the script of tB to guiMenuScript()
    guiTag tB, "menu", pName, pWidgetA
+   guiRedraw tB
    return tW
 end guiMakeMenu
 
@@ -748,16 +750,7 @@ private command guiMake pName, pWidgetA
          put "on mouseUp" & return & "   Gui.Fire the long id of me" & return & "end mouseUp" into tScript
          break
       case "choice"
-         put guiNew("button", pName) into tObj
-         set the style of tObj to "menu"
-         set the menuMode of tObj to "option"
-         set the rect of tObj to tRect
-         set the text of tObj to guiItems(tLabel)
-         if tValue is not empty and tValue is among the lines of guiItems(tLabel) then
-            set the menuHistory of tObj to lineOffset(tValue, guiItems(tLabel))
-         else
-            set the menuHistory of tObj to 1
-         end if
+         put guiMakeChoice(pName, tRect, tLabel, tValue) into tObj
          put guiMenuScript() into tScript
          break
       case "list"
@@ -1083,8 +1076,7 @@ private function guiOptsLine pWidgetA
    return char 2 to -1 of tOpts
 end guiOptsLine
 
--- after Theme.ApplyStack: labels are words on the page, not boxes; menus and choices dark when
--- closed (LIB_THEME's menu rule still holds for their open list: see Gui.MenuOpen); lists show
+-- after Theme.ApplyStack: labels are words on the page, not boxes; menus and choices are drawn; lists show
 -- their selected line in light text; a field's hint is dimmed; the menu strip is a dark bar
 private command guiAfterTheme pCard
    local n, tObj, tKind
@@ -1097,6 +1089,7 @@ private command guiAfterTheme pCard
          if the uGuiColor of tObj is not empty then
             set the foregroundColor of tObj to the uGuiColor of tObj
          end if
+         guiFitLabel tObj
       else if tKind is among the words of "list field text" then
          set the opaque of tObj to true
          set the uGuiFaceText of tObj to Theme.Get("text")
@@ -1108,15 +1101,7 @@ private command guiAfterTheme pCard
             set the foregroundColor of tObj to Theme.Get("dim")
          end if
       else if tKind is among the words of "menu choice" then
-         -- the menu rule: the open list is drawn on a light background in the button's text
-         -- colour, so the button is dark text only while its list is open
-         set the uGuiListText of tObj to Theme.Get("menuText")
-         set the uGuiFaceText of tObj to Theme.Get("text")
-         set the foregroundColor of tObj to Theme.Get("text")
-         set the backgroundColor of tObj to Theme.Get("panel")
-         if tKind is "menu" then
-            set the showBorder of tObj to false
-         end if
+         guiRedraw tObj
       else if tKind is "popup" then
          -- only ever seen open: always the menu rule, dark text on the light list
          set the uGuiListText of tObj to Theme.Get("menuText")
@@ -1130,18 +1115,161 @@ private command guiAfterTheme pCard
    end if
 end guiAfterTheme
 
+-- a label of one line whose words are wider than its box (another font than the layout was made for): smaller letters
+private command guiFitLabel pObj
+   local tSize
+   if the text of pObj is empty or the dontWrap of pObj is false then exit guiFitLabel
+   put the effective textSize of pObj into tSize
+   if the height of pObj >= 2 * tSize + 10 then
+      set the dontWrap of pObj to false                                -- there is room for a second line
+      exit guiFitLabel
+   end if
+   repeat while the formattedWidth of pObj > the width of pObj and tSize > 8
+      subtract 1 from tSize
+      set the textSize of pObj to tSize
+   end repeat
+end guiFitLabel
+
+-- a choice: a drawn box with the picked item and an arrow; its list is made when it is clicked
+private function guiMakeChoice pName, pRect, pLabel, pValue
+   local tObj, tArrow
+   put guiBase(pName, pRect) into tObj
+   set the showName of tObj to true
+   set the uGuiItems of tObj to guiItems(pLabel)
+   if pValue is empty or pValue is not among the lines of the uGuiItems of tObj then put line 1 of the uGuiItems of tObj into pValue
+   set the uGuiValue of tObj to pValue
+   put guiAddPart("graphic", pName, "_arrow") into tArrow
+   set the style of tArrow to "polygon"
+   guiOwn tObj, tArrow, guiMenuScript()
+   return tObj
+end guiMakeChoice
+
+private command guiDrawMenu pObj
+   local tInk, tArrow, tX, tY
+   put Theme.Get("text") into tInk
+   if the enabled of pObj is false then put guiMix(tInk, 0.45) into tInk
+   set the backgroundColor of pObj to Theme.Get("panel")
+   if the uGuiKind of pObj is "menu" then
+      set the foregroundColor of pObj to tInk
+      exit guiDrawMenu
+   end if
+   set the label of pObj to the uGuiValue of pObj
+   set the borderColor of pObj to Theme.Get("border")
+   set the foregroundColor of pObj to tInk
+   put line 1 of the uGuiParts of pObj into tArrow
+   set the backgroundColor of tArrow to tInk
+   put the right of pObj - 15 into tX
+   put (the top of pObj + the bottom of pObj) div 2 - 2 into tY
+   set the points of tArrow to tX & comma & tY & return & (tX + 8) & comma & tY & return & (tX + 4) & comma & (tY + 4) & return & tX & comma & tY
+end guiDrawMenu
+
 -- the text colour of a list's selected line: the theme's hiliteText, else white
 private function guiHiliteText
    if Theme.Get("hiliteText") is not empty then return Theme.Get("hiliteText")
    return "255,255,255"
 end guiHiliteText
 
+-- a menu title or a choice opens on mouseUp: a list opened on mouseDown closes again on the release (tried in OXT-Beyond, 27 Dec 2026)
 private function guiMenuScript
-   return "on mouseDown" & return & "   Gui.MenuOpen the long id of me" & return & "   pass mouseDown" & return & "end mouseDown" & return \
-         & "on menuPick pItem" & return & "   Gui.MenuRest the long id of me" & return & "   Gui.Fire the long id of me, pItem" & return & "end menuPick" & return \
-         & "on mouseUp" & return & "   Gui.MenuRest the long id of me" & return & "end mouseUp" & return \
-         & "on mouseRelease" & return & "   Gui.MenuRest the long id of me" & return & "end mouseRelease"
+   return "on mouseDown pButton" & return & "   if pButton is not 1 then pass mouseDown" & return & "end mouseDown" & return \
+         & "on mouseUp pButton" & return & "   if pButton is 1 then Gui.MenuShow the long id of me" & return & "end mouseUp"
 end guiMenuScript
+
+-- Makes the one popup button of the window for the menu or choice pName, with its items; does not show it.
+-- Its script tells the card (then the stack) what was picked, by the first of these that is there:
+--    menuPick.<widget> item       menuPick.<stack> widget, item       guiDo widget, item (or do=)
+-- A space in a name is _ in the message: "Send to" gives menuPick.Send_to
+function Gui.MenuFill pName
+   local tObj, tCard, tBtn, tOld, tItems, tLine, tStackName, tName
+   put guiControl(pName) into tObj
+   if tObj is empty then return empty
+   if the uGuiKind of tObj is not among the words of "menu choice" then return empty
+   put the long id of card 1 of sStack into tCard
+   put the short name of sStack into tStackName
+   repeat for each line tLine in the uGuiItems of tObj
+      if the uGuiKind of tObj is "choice" then put guiMenuSafe(tLine) into tLine
+      put tLine & return after tItems
+   end repeat
+   delete char -1 of tItems
+   lock screen
+   lock messages
+   put the defaultStack into tOld
+   set the defaultStack to tStackName
+   if there is a button kMenuPop of tCard then delete button kMenuPop of tCard
+   reset the templateButton
+   set the foregroundColor of the templateButton to guiMenuInk()        -- before create, and before it is shown
+   set the style of the templateButton to "menu"
+   set the menuMode of the templateButton to "popup"
+   set the traversalOn of the templateButton to false
+   set the visible of the templateButton to false
+   create button kMenuPop
+   put the long id of it into tBtn
+   reset the templateButton
+   set the uThemeSkip of tBtn to true
+   set the uGuiPart of tBtn to "drawn"
+   set the uGuiOwner of tBtn to tObj
+   set the text of tBtn to tItems
+   put the uGuiName of tObj into tName
+   set the script of tBtn to "on menuPick pPick" & return \
+         & "   local tPick" & return \
+         & "   put Gui.MenuTake(the uGuiOwner of me, pPick) into tPick" & return \
+         & "   dispatch " & quote & "menuPick." & guiHandlerName(tName) & quote & " to me with tPick" & return \
+         & "   if it is " & quote & "handled" & quote & " then exit menuPick" & return \
+         & "   dispatch " & quote & "menuPick." & guiHandlerName(tStackName) & quote & " to me with " & quote & tName & quote & ", tPick" & return \
+         & "   if it is " & quote & "handled" & quote & " then exit menuPick" & return \
+         & "   Gui.Fire the uGuiOwner of me, tPick" & return \
+         & "end menuPick"
+   set the defaultStack to tOld
+   unlock messages
+   unlock screen
+   return tBtn
+end Gui.MenuFill
+
+-- a menu title or a choice was clicked: its list opens right under it
+command Gui.MenuShow pObj
+   local tBtn, tErr
+   if the enabled of pObj is false then exit Gui.MenuShow
+   focus on nothing                                                    -- a name that was being typed is done
+   put guiStackOf(pObj) into sStack
+   put Gui.MenuFill(the uGuiName of pObj) into tBtn
+   if tBtn is empty then exit Gui.MenuShow
+   put the uGuiName of pObj & tab & "shown" into sLastPopup
+   try
+      popup tBtn at (the left of pObj & comma & the bottom of pObj)
+   catch tErr
+      put the uGuiName of pObj & tab & "not shown:" && item 1 of line 1 of tErr into sLastPopup
+   end try
+end Gui.MenuShow
+
+-- the item that was picked, as it stands in the layout; a choice shows it from now on
+function Gui.MenuTake pObj, pPick
+   local tLine
+   put guiStackOf(pObj) into sStack
+   if the uGuiKind of pObj is "choice" then
+      repeat for each line tLine in the uGuiItems of pObj
+         if ("s" & word 1 to -1 of guiMenuSafe(tLine)) is ("s" & word 1 to -1 of pPick) then
+            put tLine into pPick
+            exit repeat
+         end if
+      end repeat
+      set the uGuiValue of pObj to pPick
+      guiRedraw pObj
+   end if
+   return pPick
+end Gui.MenuTake
+
+-- ( ! - / & at certain places are commands in a menu's text: a choice's items are only words
+private function guiMenuSafe pText
+   replace "/" with numToCodepoint(8725) in pText                      -- looks like / but is no command
+   replace "&" with "&&" in pText
+   if char 1 of pText is among the items of "(,!,-" then put space before pText
+   return pText
+end guiMenuSafe
+
+private function guiHandlerName pName
+   replace space with "_" in pName
+   return pName
+end guiHandlerName
 
 private function guiFieldScript
    return "on openField" & return & "   Gui.HintOff the long id of me" & return & "end openField" & return \
@@ -1149,7 +1277,7 @@ private function guiFieldScript
          & "on exitField" & return & "   Gui.HintOn the long id of me" & return & "end exitField"
 end guiFieldScript
 
--- a menu or choice is about to open its list: dark text for the light list (the menu rule)
+-- a right-click popup is about to open its list: dark text for the light list (the menu rule)
 command Gui.MenuOpen pObj
    if the uGuiListText of pObj is not empty then
       set the foregroundColor of pObj to the uGuiListText of pObj
@@ -1291,7 +1419,7 @@ private function guiValueOf pObj
       case "table"
          return the uGuiPick of pObj
       case "choice"
-         return the label of pObj
+         return the uGuiValue of pObj
       case "list"
          put the hilitedLines of pObj into tLines
          if tLines is empty then return empty
@@ -1305,7 +1433,7 @@ private function guiValueOf pObj
       case "button"
          return the label of pObj
       case "menu"
-         return the text of pObj
+         return the uGuiItems of pObj
       case "panel"
          return the uGuiLabel of pObj
       case "slider"
@@ -1330,7 +1458,7 @@ end Gui.Get
 -- a list: one line that is in it selects that line; anything else becomes its lines.
 -- a choice: picks the item (no menuPick is sent). menu: its items, "|" or a line between them.
 command Gui.Set pName, pValue
-   local tObj, tItems
+   local tObj
    put guiControl(pName) into tObj
    if tObj is empty then return "no widget" && quote & pName & quote
    lock messages
@@ -1370,9 +1498,9 @@ command Gui.Set pName, pValue
          end if
          break
       case "choice"
-         put the text of tObj into tItems
-         if pValue is among the lines of tItems then
-            set the menuHistory of tObj to lineOffset(pValue, tItems)
+         if pValue is among the lines of the uGuiItems of tObj then
+            set the uGuiValue of tObj to pValue
+            guiRedraw tObj
          end if
          break
       case "list"
@@ -1401,7 +1529,7 @@ command Gui.Set pName, pValue
          set the label of tObj to pValue
          break
       case "menu"
-         set the text of tObj to guiItems(pValue)
+         set the uGuiItems of tObj to guiItems(pValue)
          break
       case "panel"
          set the uGuiLabel of tObj to pValue
@@ -1430,6 +1558,20 @@ command Gui.Set pName, pValue
    unlock messages
    return empty
 end Gui.Set
+
+-- the items of a choice or a menu, one a line. A choice keeps its pick when that is still among them, else takes the first
+command Gui.SetItems pName, pItems
+   local tObj
+   put guiControl(pName) into tObj
+   if tObj is empty then return "no widget" && quote & pName & quote
+   if the uGuiKind of tObj is not among the words of "menu choice" then return quote & pName & quote && "is no menu or choice"
+   set the uGuiItems of tObj to guiItems(pItems)
+   if the uGuiKind of tObj is "choice" and the uGuiValue of tObj is not among the lines of the uGuiItems of tObj then
+      set the uGuiValue of tObj to line 1 of the uGuiItems of tObj
+   end if
+   guiRedraw tObj
+   return empty
+end Gui.SetItems
 
 command Gui.Show pName, pFlag
    local tObj
@@ -1797,7 +1939,7 @@ end guiWords
 
 -- draws a widget's parts again: after a change, a resize, being switched on or off
 private command guiRedraw pObj
-   if the uGuiParts of pObj is empty then exit guiRedraw
+   if the uGuiParts of pObj is empty and the uGuiKind of pObj is not "menu" then exit guiRedraw
    switch the uGuiKind of pObj
       case "icon"
          guiDrawIcon pObj
@@ -1807,6 +1949,10 @@ private command guiRedraw pObj
          break
       case "progress"
          guiDrawProgress pObj
+         break
+      case "menu"
+      case "choice"
+         guiDrawMenu pObj
          break
       case "slider"
          guiDrawBar pObj
@@ -2637,8 +2783,8 @@ private function guiReadBuilt pObj
          put the uGuiValue of pObj into tValue
          break
       case "choice"
-         put guiReadItems(the text of pObj) into tW["label"]
-         put the label of pObj into tValue
+         put guiReadItems(the uGuiItems of pObj) into tW["label"]
+         put the uGuiValue of pObj into tValue
          break
       case "list"
          put guiReadItems(the text of pObj) into tW["label"]
@@ -2653,7 +2799,7 @@ private function guiReadBuilt pObj
          end if
          break
       case "menu"
-         put guiReadItems(the text of pObj) into tW["label"]
+         put guiReadItems(the uGuiItems of pObj) into tW["label"]
          break
       case "panel"
          put guiReadClean(the uGuiLabel of pObj) into tW["label"]

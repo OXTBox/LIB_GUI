@@ -35,6 +35,13 @@ Stages 1 and 2 of PLAN.md section 7, the first working slice, in `livecode/lib_g
 `livecode/lib_gui.livecodescript`, one of each is in `gui/more_kinds.gui`. `tests/test_more_kinds.py` clicks them in a hidden
 window of xtalk_py (43 checks). Not run in OXT or LiveCode yet, and `OXT-BEYOND/tests/t41_lib_gui.txt` was not run again after the change.
 
+### Menus and choices are drawn (27 Dec 2026, the owner)
+
+`menu` and `choice` are graphics now, so Tab never comes to them. A click makes the window's one hidden popup button, `guiMenuPop`, and
+shows it, on mouseUp: opened on mouseDown it closed again on the release (tried in OXT-Beyond). A pick goes to the first of these the card or stack has: `menuPick.<widget> item`, `menuPick.<stack> widget, item`, `guiDo widget, item` (or `do=`).
+`Gui.SetItems name, items` gives new items (setting the text of the old button no longer works); `Gui.MenuFill(name)` makes the button without showing it, for tests.
+A one-line label wider than its box gets smaller letters; where two lines fit it wraps. Tests: t41 and t88 in OXT-BEYOND/tests, both engines.
+
 ### The popup kind (18 Nov): right-click menus
 
 ```
